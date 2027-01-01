@@ -1,9 +1,11 @@
-﻿using BarBQ;
+﻿using System.Buffers.Binary;
+using BarBQ;
 using BarBQ.Barcodes.Patchcode;
 using BarBQ.Barcodes.Code128;
 using BarBQ.Barcodes.Code39;
 using BarBQ.Barcodes.Ean13;
 using BarBQ.Barcodes.TwoOfFiveInterleaved;
+using BitMiracle.LibTiff.Classic;
 
 namespace Tests;
 
@@ -105,6 +107,78 @@ public class BarcodeScannerTests
 
         // Two labels are printed. Dust may split a label further, so the exact count is not the point.
         await Assert.That(results).Count().IsGreaterThan(2);
+    }
+
+    // ---- Image width ------------------------------------------------------------------------------
+
+    [Test]
+    public async Task A_tiny_tiff_with_a_huge_width_is_rejected_before_it_allocates()
+    {
+        // A valid G4 file whose header claims 100,000,000 pixels. It used to allocate 2.1 GB.
+        var file = PageEncoder.TiffBilevel(new SyntheticPage(600, 100).Render(), Compression.CCITTFAX4);
+        SetTiffWidth(file, 100_000_000);
+
+        var (error, allocated) = ScanAndMeasure(file);
+
+        await Assert.That(error).IsTypeOf<InvalidDataException>();
+        await Assert.That(error!.Message).Contains("100000000");
+        await Assert.That(allocated).IsLessThan(4 * 1024 * 1024);
+    }
+
+    [Test]
+    [Arguments(BarcodeLimits.MaxImageWidth, true)]
+    [Arguments(BarcodeLimits.MaxImageWidth + 1, false)]
+    public async Task The_width_limit_is_inclusive_in_tiff_and_png(int width, bool accepted)
+    {
+        var page = new SyntheticPage(width, 30).Draw(Itf25TestEncoder.Elements("12345678"), 60, 5, 20).Render();
+
+        foreach (var file in new[] { PageEncoder.TiffBilevel(page, Compression.CCITTFAX4), PageEncoder.Png(page) })
+        {
+            var (error, _) = ScanAndMeasure(file);
+
+            if (accepted)
+                await Assert.That(error).IsNull();
+            else
+                await Assert.That(error).IsTypeOf<InvalidDataException>();
+        }
+    }
+
+    private static (Exception? Error, long Allocated) ScanAndMeasure(byte[] file)
+    {
+        using var stream = new MemoryStream(file);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Exception? error = null;
+
+        try
+        {
+            new BarcodeScanner().Scan(stream, new Itf25Options());
+        }
+        catch (Exception e)
+        {
+            error = e;
+        }
+
+        return (error, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    // Overwrites ImageWidth (tag 256) in the first directory of a little-endian TIFF.
+    private static void SetTiffWidth(Span<byte> file, int width)
+    {
+        var directory = BinaryPrimitives.ReadInt32LittleEndian(file[4..]);
+        var entries = BinaryPrimitives.ReadUInt16LittleEndian(file[directory..]);
+
+        for (var i = 0; i < entries; i++)
+        {
+            var entry = file.Slice(directory + 2 + i * 12, 12);
+            if (BinaryPrimitives.ReadUInt16LittleEndian(entry) != 256)
+                continue;
+
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[2..], 4); // LONG
+            BinaryPrimitives.WriteInt32LittleEndian(entry[8..], width);
+            return;
+        }
+
+        throw new InvalidOperationException("The file has no ImageWidth tag.");
     }
 
     // ---- Damaged rows -----------------------------------------------------------------------------

@@ -51,6 +51,7 @@ public struct SkiaRowReader : IRasterRowReader<SkiaRowReader>
         try
         {
             var info = codec.Info;
+            BarcodeLimits.EnsureImageWidth(info.Width);
             var origin = options.ApplyOrientation ? codec.EncodedOrigin : SKEncodedOrigin.TopLeft;
             if (origin == SKEncodedOrigin.TopLeft && codec.ScanlineOrder == SKCodecScanlineOrder.TopDown)
             {

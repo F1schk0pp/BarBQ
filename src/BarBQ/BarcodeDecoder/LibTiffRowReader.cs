@@ -60,6 +60,7 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
         {
             TiffSupport.SelectDirectory(tiff, in options);
             var info = TiffInfo.Read(tiff);
+            BarcodeLimits.EnsureImageWidth(info.Width); // Before the first row: LibTiff allocates by width, too.
             var stripped = info is { IsTiled: false, Orientation: 1 };
 
             if (stripped && info is { IsGrayscale: true, Bits: 1 })

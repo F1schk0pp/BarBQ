@@ -298,6 +298,7 @@ Damaged rows can also decode to a different value. If two groups of one profile 
 |---|---|---|
 | Profiles per scan | 16 | `ArgumentException` when the scan starts (also for a built configuration with 17 `Add...` calls). |
 | Decoded text length | 128 characters | `ArgumentOutOfRangeException` for `ExactLength`, `ArgumentException` for `Length`, when the scan starts. |
+| Image width | 65,535 pixels | `InvalidDataException` when the scan starts. |
 | Active groups | `GroupCapacity` (32) | The candidate seen in the fewest rows is dropped and the scan continues. |
 
 ## Code 39 modes
