@@ -327,6 +327,24 @@ public class BarcodeScannerTests
     // ---- Scanner options --------------------------------------------------------------------------
 
     [Test]
+    [Arguments(0)]
+    [Arguments(-1)]
+    public async Task MaxBarcodes_below_one_throws_for_every_symbology(int maximum)
+    {
+        BarcodeOptionProfile[] profiles =
+        [
+            new Itf25Options(maximumBarcodes: maximum), new Code128Options(maximumBarcodes: maximum),
+            new Code39Options(maximumBarcodes: maximum), new Ean13Options(maximumBarcodes: maximum)
+        ];
+
+        foreach (var profile in profiles)
+        {
+            using var stream = new SyntheticPage(500, 50).ToPng();
+            await Assert.That(() => new BarcodeScanner().Scan(stream, profile)).Throws<ArgumentOutOfRangeException>();
+        }
+    }
+
+    [Test]
     public async Task RowStep_two_still_finds_every_barcode()
     {
         var everyRow = TestPages.Scan("PNG", TestPages.ItfMultiple, new Itf25Options(exactLength: 8));

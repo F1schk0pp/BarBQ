@@ -234,7 +234,7 @@ All lengths count decoded characters. Quiet zones are measured in narrow element
 | `ValidateMod10(bool)` | false | Verify the MOD 10 check digit (weights 3, 1 from the right). |
 | `ThickBarWidth(int? min, int? max)` | none | Accepted wide-bar width in pixels. |
 | `QuietZone(float)` | 10 | Minimum quiet zone on each side. |
-| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. |
+| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. At least 1. |
 
 **Code 128** (`AddCode128`, `Code128Options`)
 
@@ -244,7 +244,7 @@ All lengths count decoded characters. Quiet zones are measured in narrow element
 | `MinModuleWidth(int)` | 1 | Rejects symbols with a smaller average module, in pixels. |
 | `ExactLength(int)` | none | Accept only this length. The builder accepts 0-255; the scan requires 1-128. |
 | `Length(int min, int max)` | 1-80 | Accepted range, at most 128. Clears `ExactLength`. |
-| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. |
+| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. At least 1. |
 
 **Code 39** (`AddCode39`, `Code39Options`)
 
@@ -255,7 +255,7 @@ All lengths count decoded characters. Quiet zones are measured in narrow element
 | `QuietZone(float)` | 10 | Minimum quiet zone. At least 10. |
 | `MinNarrowWidth(int)` | 1 | Rejects symbols with a narrower element, in pixels. |
 | `ExactLength(int)` / `Length(min, max)` | 1-64 | Accepted decoded length. `+A+B+C+D` is 4 characters in Full ASCII mode. |
-| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. |
+| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. At least 1. |
 
 **EAN-13** (`AddEan13`, `Ean13Options`)
 
@@ -263,7 +263,7 @@ All lengths count decoded characters. Quiet zones are measured in narrow element
 |---|---|---|
 | `QuietZone(float)` | 11 | Minimum quiet zone on the left. At least 7. The right side needs 7, as in the specification. |
 | `MinModuleWidth(int)` | 1 | Rejects symbols with a smaller module, in pixels. |
-| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. |
+| `MaxBarcodes(int)` | none | Cap on barcodes for this profile. At least 1. |
 
 **Patch codes** (`AddPatchCode`, `PatchCodeOptions`)
 

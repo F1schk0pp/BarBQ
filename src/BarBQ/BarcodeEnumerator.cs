@@ -50,6 +50,10 @@ internal readonly struct BarcodeOptionSetDecoder : IBarcode1DDecoder<BarcodeOpti
             }
 
             profile.Options.BarcodeSearchOptions.Validate();
+
+            // 0 would silently report nothing, and a negative count would wrap around after the first result.
+            if (profile.Options.MaximumBarcodes is { } maximum)
+                ArgumentOutOfRangeException.ThrowIfLessThan(maximum, 1, nameof(IBarcodeOption.MaximumBarcodes));
         }
     }
 
