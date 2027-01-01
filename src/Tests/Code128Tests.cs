@@ -148,6 +148,27 @@ public sealed class Code128Tests
     }
 
     [Test]
+    public async Task Length_limits_count_characters_not_symbols()
+    {
+        // GS1-128 (10)ABCDE: start C, FNC1, 10, Code B, ABCDE. 7 characters, but 10 symbols with start and check.
+        int[] gs1 = [StartC, Fnc1, 10, CodeB, .. "ABCDE".Select(c => c - 32)];
+
+        await Assert.That(Decode(Row(gs1), new Code128Options(exactLength: 7)).Select(d => d.Text)).IsEquivalentTo(["10ABCDE"]);
+        await Assert.That(Decode(Row(gs1), new Code128Options(maxLength: 7)).Select(d => d.Text)).IsEquivalentTo(["10ABCDE"]);
+        await Assert.That(Decode(Row(gs1), new Code128Options(maxLength: 6))).IsEmpty();
+    }
+
+    [Test]
+    public async Task Reads_the_longest_text_with_a_shift_before_every_character()
+    {
+        // 256 data symbols for 128 characters. Value 33 is 'A' in both sets.
+        int[] symbols = [StartB, .. Enumerable.Range(0, 128).SelectMany(_ => new[] { Shift, 33 })];
+
+        await Assert.That(Decode(Row(symbols), new Code128Options(exactLength: 128)).Select(d => d.Text))
+            .IsEquivalentTo([new string('A', 128)]);
+    }
+
+    [Test]
     public async Task MaxLength_is_inclusive()
     {
         var options = new Code128Options(minLength: 1, maxLength: 3);

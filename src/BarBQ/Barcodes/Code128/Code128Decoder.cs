@@ -37,12 +37,12 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
         int index = nextRunIndex, x = nextRunX;
 
-        // Start + check + up to `maximum` data symbols (Code B and A use one symbol per character).
-        var capacity = Math.Min(maximum + 2, 258);
-        if (capacity < 2)
+        if (maximum < 1)
             return false; // Default (zero) search options: nothing can be decoded.
 
-        Span<char> symbols = stackalloc char[capacity];
+        // Counted in symbols, not characters: FNC1, Shift and code-set switches take a symbol but add no text. The limit
+        // covers 128 characters with a Shift before each one, plus start and check.
+        Span<char> symbols = stackalloc char[MaximumSymbols];
 
         // A symbol needs start(6) + check(6) + stop(7) + trailing quiet zone(1) = 20 runs.
         while (index <= runs.Length - 20)
@@ -77,7 +77,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                             runs[symbol + 7] >= narrow * options.QuietZoneModules)
                         {
                             var encoded = symbols[..count];
-                            var length = WriteText(encoded[1..^1], startValue - 103, text, maximum);
+                            var length = WriteText(encoded[1..^1], startValue - 103, text[..maximum]);
 
                             if (length >= 0 && options.BarcodeSearchOptions.Accepts(length))
                             {
@@ -103,7 +103,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                     if (value >= 103)
                         break; // A start code inside the symbol.
 
-                    if (count == capacity)
+                    if (count == MaximumSymbols)
                         break;
 
                     symbols[count++] = (char)value;
@@ -131,7 +131,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         return false;
     }
 
-    private static int WriteText(scoped ReadOnlySpan<char> data, int startSet, scoped Span<char> text, int limit)
+    private static int WriteText(scoped ReadOnlySpan<char> data, int startSet, scoped Span<char> text)
     {
         var length = 0;
         var set = startSet; // 0 = A, 1 = B, 2 = C
@@ -140,12 +140,6 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
         foreach (var symbol in data)
         {
-            // Only a set C digit pair emits two characters; everything else emits one or none. A flat +2 check
-            // rejected Code A/B text that exactly fills the limit (ExactLength(5) with "ABCDE").
-            var active = shifted ? set == 0 ? 1 : 0 : set;
-            if (length + (active == 2 && symbol <= 99 ? 2 : 1) > limit)
-                return -1;
-
             if (!WriteSymbol(symbol, ref set, ref shifted, ref firstData, text, ref length))
                 return -1;
         }
@@ -153,6 +147,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         return length;
     }
 
+    // false for a symbol that is not allowed here, or when its characters no longer fit into `text`.
     private static bool WriteSymbol(int value, ref int set, ref bool shifted, ref bool firstData,
         scoped Span<char> text, ref int length)
     {
@@ -165,8 +160,9 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                 switch (value)
                 {
                     case <= 99:
-                        text[length++] = (char)('0' + value / 10);
-                        text[length++] = (char)('0' + value % 10);
+                        if (!TryAppend((char)('0' + value / 10), text, ref length) ||
+                            !TryAppend((char)('0' + value % 10), text, ref length))
+                            return false;
                         break;
                     case 100:
                         set = 1;
@@ -176,8 +172,8 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                         break;
                     case 102:
                         {
-                            if (!firstData)
-                                text[length++] = '\u001D';
+                            if (!firstData && !TryAppend('\u001D', text, ref length))
+                                return false;
                             break;
                         }
                     default:
@@ -190,11 +186,13 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                 switch (value)
                 {
                     case <= 63:
-                        text[length++] = (char)(value + 32);
+                        if (!TryAppend((char)(value + 32), text, ref length))
+                            return false;
                         break;
 
                     case <= 95:
-                        text[length++] = (char)(value - 64);
+                        if (!TryAppend((char)(value - 64), text, ref length))
+                            return false;
                         break;
 
                     default:
@@ -207,8 +205,8 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                             case 100: set = 1; break; // Code B
                             case 101: break; // FNC4
                             case 102:
-                                if (!firstData)
-                                    text[length++] = '\u001D';
+                                if (!firstData && !TryAppend('\u001D', text, ref length))
+                                    return false;
 
                                 break;
 
@@ -225,7 +223,8 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                 switch (value)
                 {
                     case <= 95:
-                        text[length++] = (char)(value + 32);
+                        if (!TryAppend((char)(value + 32), text, ref length))
+                            return false;
                         break;
                     case 96:
                     case 97: break; // FNC3, FNC2
@@ -234,8 +233,8 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                     case 100: break; // FNC4
                     case 101: set = 0; break; // Code A
                     case 102:
-                        if (!firstData)
-                            text[length++] = '\u001D';
+                        if (!firstData && !TryAppend('\u001D', text, ref length))
+                            return false;
                         break;
 
                     default:
@@ -246,6 +245,15 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         }
 
         firstData = false;
+        return true;
+    }
+
+    private static bool TryAppend(char character, scoped Span<char> text, ref int length)
+    {
+        if (length >= text.Length)
+            return false;
+
+        text[length++] = character;
         return true;
     }
 
@@ -372,6 +380,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
     private const float MaximumGrowth = 0.75f;
 
     private const int StopValue = 106;
+    private const int MaximumSymbols = 258;
 
     // Element widths for values 0-105 and the first six elements of the stop pattern, starting with a bar.
     private static readonly string[] Patterns =
