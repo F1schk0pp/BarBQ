@@ -66,6 +66,23 @@ public sealed class Ean13Tests
     }
 
     [Test]
+    public async Task Confidence_falls_with_the_distance_from_the_ideal_widths()
+    {
+        var clean = Ean13TestEncoder.Row("4006381333931");
+        var clear = Decode(clean, new Ean13Options()).Single();
+
+        // One edge of the first digit moved by 1 px of a 3 px module: two elements are a third of a module off.
+        var moved = clean.ToArray();
+        moved[5]--;
+        moved[6]++;
+        var damaged = Decode(moved, new Ean13Options()).Single();
+
+        await Assert.That(clear.Candidate.Confidence).IsBetween(0.9999f, 1f);
+        await Assert.That(damaged.Text).IsEqualTo(clear.Text);
+        await Assert.That(damaged.Candidate.Confidence).IsBetween(0.97f, 0.975f); // 1 - 2/3 / 24
+    }
+
+    [Test]
     public async Task Finds_every_symbol_in_one_row()
     {
         var decoded = Decode("4006381333931", "9780201379624");

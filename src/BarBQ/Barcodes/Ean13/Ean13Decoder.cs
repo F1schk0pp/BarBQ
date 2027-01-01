@@ -22,6 +22,9 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
 
     private const float RightQuietZoneModules = 7;
 
+    // Four elements, each at most half a module away from the module count it was rounded to.
+    private const float MaximumDigitDeviation = 2;
+
     // Ink spread per bar, in modules, that the guards may show.
     private const float MaximumGrowth = 0.75f;
 
@@ -58,11 +61,12 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
                 var position = index + 3;
                 var end = x + runs[index] + runs[index + 1] + runs[index + 2];
                 var parity = 0;
+                var deviation = 0f;
                 var valid = true;
 
                 for (var d = 0; d < 6 && valid; d++)
                 {
-                    if (!TryLeftDigit(runs, position, growth, out var digit, out var isG))
+                    if (!TryLeftDigit(runs, position, growth, ref deviation, out var digit, out var isG))
                     {
                         valid = false;
                         break;
@@ -86,7 +90,7 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
 
                 for (var d = 0; d < 6 && valid; d++)
                 {
-                    if (!TryRightDigit(runs, position, growth, out var digit))
+                    if (!TryRightDigit(runs, position, growth, ref deviation, out var digit))
                     {
                         valid = false;
                         break;
@@ -115,7 +119,8 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
                     {
                         digits[0] = (char)('0' + first);
                         digits.CopyTo(text);
-                        candidate = new RowBarcodeCandidate(13, x, end, module, module, module, 1f);
+                        candidate = new RowBarcodeCandidate(13, x, end, module, module, module,
+                            1 - deviation / (12 * MaximumDigitDeviation));
                         nextRunIndex = position; // The trailing white quiet-zone run.
                         nextRunX = end;
                         return true;
@@ -171,9 +176,9 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
     }
 
     // Four runs, seven modules. Left digits start with a space, right digits with a bar. Reads the digit as printed and
-    // with the ink spread removed, and keeps the closer match.
+    // with the ink spread removed, and keeps the closer match. Adds its distance from the ideal widths to `deviation`.
     private static bool TrySeven(scoped ReadOnlySpan<int> runs, int index, bool startsWithBar, float growth,
-        scoped ReadOnlySpan<byte> table, out byte entry)
+        scoped ReadOnlySpan<byte> table, ref float deviation, out byte entry)
     {
         entry = Invalid;
         var digit = runs.Slice(index, 4);
@@ -184,14 +189,18 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         if (sum < 7)
             return false;
 
-        var plain = TryElements(digit, 7f / sum, 0, startsWithBar, table, out entry, out var plainDeviation);
-        if (growth == 0 ||
-            !TryElements(digit, 7f / sum, startsWithBar ? growth : -growth, startsWithBar, table, out var corrected, out var deviation) ||
-            (plain && deviation >= plainDeviation))
-            return plain;
+        var matched = TryElements(digit, 7f / sum, 0, startsWithBar, table, out entry, out var best);
+        if (growth != 0 &&
+            TryElements(digit, 7f / sum, startsWithBar ? growth : -growth, startsWithBar, table, out var corrected, out var correctedDeviation) &&
+            (!matched || correctedDeviation < best))
+        {
+            entry = corrected;
+            best = correctedDeviation;
+            matched = true;
+        }
 
-        entry = corrected;
-        return true;
+        deviation += best;
+        return matched;
     }
 
     private static bool TryElements(scoped ReadOnlySpan<int> digit, float scale, float growth, bool startsWithBar,
@@ -224,11 +233,12 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         return entry != Invalid;
     }
 
-    private static bool TryLeftDigit(scoped ReadOnlySpan<int> runs, int index, float growth, out int digit, out bool isG)
+    private static bool TryLeftDigit(scoped ReadOnlySpan<int> runs, int index, float growth, ref float deviation,
+        out int digit, out bool isG)
     {
         digit = -1;
         isG = false;
-        if (!TrySeven(runs, index, startsWithBar: false, growth, LeftTable, out var entry))
+        if (!TrySeven(runs, index, startsWithBar: false, growth, LeftTable, ref deviation, out var entry))
             return false;
 
         if (entry >= 10)
@@ -244,10 +254,11 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         return true;
     }
 
-    private static bool TryRightDigit(scoped ReadOnlySpan<int> runs, int index, float growth, out int digit)
+    private static bool TryRightDigit(scoped ReadOnlySpan<int> runs, int index, float growth, ref float deviation,
+        out int digit)
     {
         digit = -1;
-        if (!TrySeven(runs, index, startsWithBar: true, growth, RightTable, out var entry))
+        if (!TrySeven(runs, index, startsWithBar: true, growth, RightTable, ref deviation, out var entry))
             return false;
 
         digit = entry;
