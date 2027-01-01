@@ -65,6 +65,21 @@ internal readonly struct BarcodeOptionSetDecoder : IBarcode1DDecoder<BarcodeOpti
         scoped Span<char> text,
         out RowBarcodeCandidate candidate)
     {
+        Span<ResumePoint> resume = stackalloc ResumePoint[BarcodeOptionProfiles.MaxProfiles];
+        return TryDecodeNext(runs, ref nextRunIndex, ref nextRunX, options, resume, text, out candidate);
+    }
+
+    // Searches whose result lies further right stay valid after another profile's hit. Without `resume` every hit made
+    // all profiles search the rest of the row again: 8 labels side by side cost 5 profiles 9 passes each.
+    public static bool TryDecodeNext(
+        scoped ReadOnlySpan<int> runs,
+        ref int nextRunIndex,
+        ref int nextRunX,
+        in BarcodeOptionSet options,
+        scoped Span<ResumePoint> resume,
+        scoped Span<char> text,
+        out RowBarcodeCandidate candidate)
+    {
         Span<char> scratch = stackalloc char[BarcodeLimits.MaxTextLength];
         candidate = default;
         var found = false;
@@ -75,11 +90,25 @@ internal readonly struct BarcodeOptionSetDecoder : IBarcode1DDecoder<BarcodeOpti
             if (!options.IsActive(id)) 
                 continue;
 
+            var start = resume[id].RunIndex > nextRunIndex ? resume[id] : new ResumePoint(nextRunIndex, nextRunX);
+
+            // Ties go to the first profile, so a symbol starting here could not win any more.
+            if (start.RunIndex >= runs.Length || (found && start.X >= candidate.StartX))
+                continue;
+
             var profile = options.Profiles[id];
-            int index = nextRunIndex, x = nextRunX;
+            int index = start.RunIndex, x = start.X;
 
             if (!TryDecodeNextInternal(profile, runs, scratch, ref index, ref x, out var decoded))
+            {
+                resume[id] = new ResumePoint(runs.Length, 0);
                 continue;
+            }
+
+            while (start.X < decoded.StartX)
+                start = new ResumePoint(start.RunIndex + 1, start.X + runs[start.RunIndex]);
+
+            resume[id] = start;
 
             if (found && decoded.StartX >= candidate.StartX)
                 continue;
@@ -378,12 +407,14 @@ public ref struct BarcodeEnumerator<TReader>
         private readonly void ProcessRow(scoped ReadOnlySpan<int> runs, int row)
         {
             int nextIndex = 0, nextX = 0;
+            Span<ResumePoint> resume = stackalloc ResumePoint[BarcodeOptionProfiles.MaxProfiles];
+            resume.Clear();
 
             while (true)
             {
                 var previous = nextIndex;
 
-                if (!TDecoder.TryDecodeNext(runs, ref nextIndex, ref nextX, _options, _candidateText, out var candidate))
+                if (!TDecoder.TryDecodeNext(runs, ref nextIndex, ref nextX, _options, resume, _candidateText, out var candidate))
                     return;
 
                 if (nextIndex <= previous || nextIndex > runs.Length ||
