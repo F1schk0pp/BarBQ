@@ -22,6 +22,12 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
 
     private const float RightQuietZoneModules = 7;
 
+    // Ink spread per bar, in modules, that the guards may show.
+    private const float MaximumGrowth = 0.75f;
+
+    // First run of the centre and the right guard, counted from the left guard: 3 + 6 * 4 and 27 + 5 + 6 * 4.
+    private const int CenterGuard = 27, RightGuard = 56;
+
     public static BarcodeValidationResult Validate(scoped ReadOnlySpan<char> text, in Ean13Options options, int profileId) 
         => Ean13Checksum.Evaluate(text);
 
@@ -47,9 +53,7 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         while (index <= runs.Length - 60)
         {
             if ((index & 1) == 0 && index > 0 &&
-                TryGuard(runs, index, out var module) &&
-                module >= options.MinimumModuleWidth &&
-                runs[index - 1] >= module * options.QuietZoneModules)
+                TryGuards(runs, index, in options, out var module, out var growth))
             {
                 var position = index + 3;
                 var end = x + runs[index] + runs[index + 1] + runs[index + 2];
@@ -58,7 +62,7 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
 
                 for (var d = 0; d < 6 && valid; d++)
                 {
-                    if (!TryLeftDigit(runs, position, out var digit, out var isG))
+                    if (!TryLeftDigit(runs, position, growth, out var digit, out var isG))
                     {
                         valid = false;
                         break;
@@ -75,23 +79,14 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
                     position += 4;
                 }
 
-                if (valid && TryCenterGuard(runs, position, module))
+                for (var k = 0; k < 5 && valid; k++)
                 {
-                    for (var k = 0; k < 5; k++)
-                    {
-                        end += runs[position + k];
-                    }
-
-                    position += 5;
-                }
-                else
-                {
-                    valid = false;
+                    end += runs[position++];
                 }
 
                 for (var d = 0; d < 6 && valid; d++)
                 {
-                    if (!TryRightDigit(runs, position, out var digit))
+                    if (!TryRightDigit(runs, position, growth, out var digit))
                     {
                         valid = false;
                         break;
@@ -106,22 +101,13 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
                     position += 4;
                 }
 
-                if (valid && TryGuard(runs, position, out _))
+                if (valid)
                 {
                     for (var k = 0; k < 3; k++)
                     {
-                        end += runs[position + k];
+                        end += runs[position++];
                     }
 
-                    position += 3;
-                }
-                else
-                {
-                    valid = false;
-                }
-
-                if (valid)
-                {
                     var first = ParityTable[parity];
                     if (first >= 0 && position < runs.Length &&
                         runs[position] >= module * Math.Min(options.QuietZoneModules, RightQuietZoneModules) &&
@@ -145,90 +131,104 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         return false;
     }
 
-    private static bool TryGuard(scoped ReadOnlySpan<int> runs, int index, out float module)
+    // All three guards consist of elements one module wide: 101, 01010, 101. Ink spread widens every bar and narrows
+    // every space by the same amount, so the difference between their 6 bars and 5 spaces is the spread per bar.
+    private static bool TryGuards(scoped ReadOnlySpan<int> runs, int index, in Ean13Options options,
+        out float module, out float growth)
     {
-        module = 0;
-        if (index < 0 || index + 3 > runs.Length)
+        growth = 0;
+
+        // The left guard and its quiet zone reject almost every position. A bar plus a space does not change with spread.
+        var left = runs.Slice(index, 3);
+        module = (left[0] + 2L * left[1] + left[2]) / 4f;
+        if (module < 1 || module < options.MinimumModuleWidth || Math.Abs(left[0] - left[2]) > module ||
+            runs[index - 1] < module * options.QuietZoneModules)
             return false;
 
-        long sum = 0;
-        for (var k = 0; k < 3; k++)
-        {
-            sum += runs[index + k];
-        }
+        var center = runs.Slice(index + CenterGuard, 5);
+        var right = runs.Slice(index + RightGuard, 3);
+        var bars = ((long)left[0] + left[2] + center[1] + center[3] + right[0] + right[2]) / 6f;
+        var spaces = ((long)left[1] + center[0] + center[2] + center[4] + right[1]) / 5f;
+        var average = (bars + spaces) / 2;
+        growth = (bars - spaces) / 2 / average;
 
-        if (sum < 3)
-            return false;
+        return Math.Abs(growth) <= MaximumGrowth &&
+            IsGuard(left, average, growth) && IsGuard(center, average, -growth) && IsGuard(right, average, growth);
+    }
 
-        module = sum / 3f;
-        for (var k = 0; k < 3; k++)
+    // `growth` belongs to the first element and changes sign with every element.
+    private static bool IsGuard(scoped ReadOnlySpan<int> guard, float module, float growth)
+    {
+        foreach (var width in guard)
         {
-            var w = runs[index + k];
-            if (w < module * 0.5f || w > module * 1.5f)
+            if (width <= 0 || Math.Abs(width / module - 1 - growth) > 0.5f)
                 return false;
+
+            growth = -growth;
         }
 
         return true;
     }
 
-    private static bool TryCenterGuard(scoped ReadOnlySpan<int> runs, int index, float module)
+    // Four runs, seven modules. Left digits start with a space, right digits with a bar. Reads the digit as printed and
+    // with the ink spread removed, and keeps the closer match.
+    private static bool TrySeven(scoped ReadOnlySpan<int> runs, int index, bool startsWithBar, float growth,
+        scoped ReadOnlySpan<byte> table, out byte entry)
     {
-        if (index < 0 || index + 5 > runs.Length)
-            return false;
-
-        for (var k = 0; k < 5; k++)
-        {
-            var w = runs[index + k];
-            if (w < module * 0.5f || w > module * 1.5f)
-                return false;
-        }
-
-        return true;
-    }
-
-    // Four runs, seven modules. Left digits start with a space, right digits with a bar.
-    private static bool TrySeven(scoped ReadOnlySpan<int> runs, int index, bool startsWithBar, out int bits)
-    {
-        bits = 0;
-        if (index < 0 || index + 4 > runs.Length)
-            return false;
-
+        entry = Invalid;
+        var digit = runs.Slice(index, 4);
         long sum = 0;
-        for (var k = 0; k < 4; k++)
-        {
-            sum += runs[index + k];
-        }
+        foreach (var width in digit)
+            sum += width;
 
         if (sum < 7)
             return false;
 
-        var total = 0;
-        for (var k = 0; k < 4; k++)
-        {
-            var modules = (int)((2L * runs[index + k] * 7 + sum) / (2L * sum));
-            if (modules is < 1 or > 4)
-                return false;
-            total += modules;
+        var plain = TryElements(digit, 7f / sum, 0, startsWithBar, table, out entry, out var plainDeviation);
+        if (growth == 0 ||
+            !TryElements(digit, 7f / sum, startsWithBar ? growth : -growth, startsWithBar, table, out var corrected, out var deviation) ||
+            (plain && deviation >= plainDeviation))
+            return plain;
 
-            var bit = (k & 1) == 0 ? (startsWithBar ? 1 : 0) : (startsWithBar ? 0 : 1);
-            for (var b = 0; b < modules; b++)
-            {
-                bits = (bits << 1) | bit;
-            }
-        }
-
-        return total == 7;
+        entry = corrected;
+        return true;
     }
 
-    private static bool TryLeftDigit(scoped ReadOnlySpan<int> runs, int index, out int digit, out bool isG)
+    private static bool TryElements(scoped ReadOnlySpan<int> digit, float scale, float growth, bool startsWithBar,
+        scoped ReadOnlySpan<byte> table, out byte entry, out float deviation)
+    {
+        entry = Invalid;
+        deviation = 0;
+        var total = 0;
+        var bits = 0;
+        var bit = startsWithBar ? 1 : 0;
+
+        foreach (var element in digit)
+        {
+            var width = element * scale - growth;
+            var modules = (int)(width + 0.5f);
+            if (modules is < 1 or > 4)
+                return false;
+
+            deviation += Math.Abs(width - modules);
+            total += modules;
+            bits = (bits << modules) | (bit == 0 ? 0 : (1 << modules) - 1);
+            bit ^= 1;
+            growth = -growth;
+        }
+
+        if (total != 7)
+            return false;
+
+        entry = table[bits];
+        return entry != Invalid;
+    }
+
+    private static bool TryLeftDigit(scoped ReadOnlySpan<int> runs, int index, float growth, out int digit, out bool isG)
     {
         digit = -1;
         isG = false;
-        if (!TrySeven(runs, index, startsWithBar: false, out var bits))
-            return false;
-
-        var entry = LeftTable[bits];
-        if (entry == Invalid)
+        if (!TrySeven(runs, index, startsWithBar: false, growth, LeftTable, out var entry))
             return false;
 
         if (entry >= 10)
@@ -244,14 +244,10 @@ public readonly struct Ean13Decoder : IBarcode1DDecoder<Ean13Decoder, Ean13Optio
         return true;
     }
 
-    private static bool TryRightDigit(scoped ReadOnlySpan<int> runs, int index, out int digit)
+    private static bool TryRightDigit(scoped ReadOnlySpan<int> runs, int index, float growth, out int digit)
     {
         digit = -1;
-        if (!TrySeven(runs, index, startsWithBar: true, out var bits))
-            return false;
-
-        var entry = RightTable[bits];
-        if (entry == Invalid)
+        if (!TrySeven(runs, index, startsWithBar: true, growth, RightTable, out var entry))
             return false;
 
         digit = entry;

@@ -96,6 +96,27 @@ public sealed class Ean13Tests
     }
 
     [Test]
+    [Arguments(2, 1)]
+    [Arguments(2, -1)]
+    [Arguments(3, 2)]
+    [Arguments(3, -2)]
+    [Arguments(4, 2)]
+    [Arguments(4, -2)]
+    public async Task Reads_bars_printed_too_thick_or_too_thin(int module, int spread)
+    {
+        // 1/7 and 2/8 differ only in their bar widths, so a wrong spread would swap them.
+        string[] twelves = ["017281727128", "412345678901", "978020137962", "727182817271"];
+
+        foreach (var twelve in twelves)
+        {
+            var value = Ean13TestEncoder.WithCheckDigit(twelve);
+            var runs = RunLayout.Row(15 * module, RunLayout.Spread(Ean13TestEncoder.Elements(value, module), spread));
+
+            await Assert.That(Decode(runs, new Ean13Options()).Select(d => d.Text)).IsEquivalentTo([value]);
+        }
+    }
+
+    [Test]
     public async Task MinimumModuleWidth_rejects_small_symbols()
     {
         var runs = Ean13TestEncoder.Row("4006381333931"); // 3 px modules
