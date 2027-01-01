@@ -48,8 +48,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         while (index <= runs.Length - 20)
         {
             if ((index & 1) == 0 && index > 0 &&
-                TrySymbol(runs, index, out var startValue, out var startQuality) &&
-                startValue >= 103 &&
+                TryStart(runs, index, out var startValue, out var growth, out var startQuality) &&
                 TryModuleWidth(runs, index, out var narrow) &&
                 narrow >= options.MinimumModuleWidth &&
                 runs[index - 1] >= narrow * options.QuietZoneModules)
@@ -68,10 +67,13 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
                 while (symbol <= runs.Length - 7)
                 {
-                    if (TryStop(runs, symbol, out var stopQuality))
+                    if (!TrySymbol(runs, symbol, growth, out var value, out var symbolQuality))
+                        break;
+
+                    if (value == StopValue)
                     {
                         // The last collected value is the check character.
-                        if (count >= 2 && symbol + 7 < runs.Length &&
+                        if (count >= 2 && symbol + 7 < runs.Length && IsFinalBar(runs, symbol + 6, narrow, growth) &&
                             runs[symbol + 7] >= narrow * options.QuietZoneModules)
                         {
                             var encoded = symbols[..count];
@@ -84,7 +86,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                                     end += runs[symbol + k];
                                 }
 
-                                quality += stopQuality;
+                                quality += symbolQuality;
                                 symbolCount++; // The stop pattern counts, or confidence can exceed 1.
 
                                 candidate = new RowBarcodeCandidate(length, x, end, narrow, minWidth, maxWidth,
@@ -97,9 +99,6 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
                         break; // A stop pattern that fails validation ends this candidate.
                     }
-
-                    if (!TrySymbol(runs, symbol, out var value, out var symbolQuality))
-                        break;
 
                     if (value >= 103)
                         break; // A start code inside the symbol.
@@ -263,7 +262,66 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         return narrow > 0;
     }
 
-    private static bool TrySymbol(scoped ReadOnlySpan<int> runs, int index, out int value, out float quality)
+    // Ink spread widens every bar and narrows every space by the same amount. Sums of a bar and its neighbouring space
+    // (edge to similar edge, as in the GS1 reference algorithm) stay the same, so they identify the start code even when
+    // its single elements do not. The known bar widths of that start code then give the spread per bar in modules.
+    private static bool TryStart(scoped ReadOnlySpan<int> runs, int index, out int value, out float growth, out float quality)
+    {
+        growth = 0;
+        quality = 0;
+        value = -1;
+
+        var symbol = runs.Slice(index, 6);
+        var sum = Sum(symbol);
+
+        // All three start codes begin with 2-1-1, so the first two sums are 3 and 2 modules. This rejects most positions.
+        if (sum < 11 || Modules(symbol[0] + symbol[1], sum) != 3 || Modules(symbol[1] + symbol[2], sum) != 2)
+            return false;
+
+        value = (Modules(symbol[2] + symbol[3], sum), Modules(symbol[3] + symbol[4], sum)) switch
+        {
+            (5, 5) => 103, // 2-1-1-4-1-2
+            (3, 3) => 104, // 2-1-1-2-1-4
+            (3, 5) => 105, // 2-1-1-2-3-2
+            _ => -1
+        };
+
+        if (value < 0)
+            return false;
+
+        var barModules = value == 105 ? 6 : 4;
+        growth = ((symbol[0] + symbol[2] + symbol[4]) * 11f / sum - barModules) / 3;
+
+        return Math.Abs(growth) <= MaximumGrowth && TrySymbol(runs, index, growth, out var decoded, out quality) &&
+            decoded == value;
+    }
+
+    private static int Modules(int width, long sum) => (int)((2L * width * 11 + sum) / (2L * sum));
+
+    private static long Sum(scoped ReadOnlySpan<int> symbol)
+    {
+        long sum = 0;
+        foreach (var width in symbol)
+            sum += width;
+
+        return sum;
+    }
+
+    // Reads the symbol as printed and with the spread removed, and keeps the closer match. The estimate comes from the
+    // short start code and carries the error of its edges, so it must not replace the plain reading.
+    private static bool TrySymbol(scoped ReadOnlySpan<int> runs, int index, float growth, out int value, out float quality)
+    {
+        var plain = TryElements(runs, index, 0, out value, out quality);
+        if (growth == 0 || !TryElements(runs, index, growth, out var corrected, out var correctedQuality) ||
+            (plain && correctedQuality <= quality))
+            return plain;
+
+        value = corrected;
+        quality = correctedQuality;
+        return true;
+    }
+
+    private static bool TryElements(scoped ReadOnlySpan<int> runs, int index, float growth, out int value, out float quality)
     {
         value = -1;
         quality = 0;
@@ -271,30 +329,26 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         if (index < 0 || index + 6 > runs.Length)
             return false;
 
-        long sum = 0;
-        for (var k = 0; k < 6; k++)
-            sum += runs[index + k];
-
+        var symbol = runs.Slice(index, 6);
+        var sum = Sum(symbol);
         if (sum < 11)
             return false;
 
+        var scale = 11f / sum;
         var key = 0;
         var total = 0;
-        long deviation = 0;
+        var deviation = 0f;
 
         for (var k = 0; k < 6; k++)
         {
-            var width = runs[index + k];
-            if (width <= 0)
-                return false;
-
-            var modules = (int)((2L * width * 11 + sum) / (2L * sum));
+            var width = symbol[k] * scale + ((k & 1) == 0 ? -growth : growth);
+            var modules = (int)(width + 0.5f);
             if ((uint)(modules - 1) > 3)
                 return false;
 
             key = key * 4 + (modules - 1);
             total += modules;
-            deviation += Math.Abs(width * 11 - modules * sum);
+            deviation += Math.Abs(width - modules);
         }
 
         if (total != 11)
@@ -305,52 +359,21 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
             return false;
 
         value = packed;
-        quality = Math.Clamp(1f - deviation / (sum * 2f), 0, 1);
+        quality = Math.Clamp(1f - deviation / 2f, 0, 1);
 
         return true;
     }
 
-    private static bool TryStop(scoped ReadOnlySpan<int> runs, int index, out float quality)
-    {
-        quality = 0;
-        if (index < 0 || index + 7 > runs.Length)
-            return false;
+    // The stop pattern is a symbol of its own followed by one more bar of two modules.
+    private static bool IsFinalBar(scoped ReadOnlySpan<int> runs, int index, float narrow, float growth)
+        => Math.Abs(runs[index] / narrow - 2 - growth) <= 1;
 
-        long sum = 0;
-        for (var k = 0; k < 7; k++)
-            sum += runs[index + k];
+    // Ink spread per bar, in modules, that a start code may show.
+    private const float MaximumGrowth = 0.75f;
 
-        if (sum < 13)
-            return false;
+    private const int StopValue = 106;
 
-        var key = 0;
-        var total = 0;
-        long deviation = 0;
-
-        for (var k = 0; k < 7; k++)
-        {
-            var width = runs[index + k];
-            if (width <= 0)
-                return false;
-
-            var modules = (int)((2L * width * 13 + sum) / (2L * sum));
-            if ((uint)(modules - 1) > 3)
-                return false;
-
-            key = key * 4 + (modules - 1);
-            total += modules;
-            deviation += Math.Abs(width * 13 - modules * sum);
-        }
-
-        if (total != 13 || key != StopKey)
-            return false;
-
-        quality = Math.Clamp(1f - deviation / (sum * 2f), 0, 1);
-
-        return true;
-    }
-
-    // Element widths for values 0-105, six elements each, starting with a bar.
+    // Element widths for values 0-105 and the first six elements of the stop pattern, starting with a bar.
     private static readonly string[] Patterns =
     [
         "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312",
@@ -366,13 +389,10 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112",
         "421211", "212141", "214121", "412121", "111143", "111341", "131141", "114113",
         "114311", "411113", "411311", "113141", "114131", "311141", "411131", "211412",
-        "211214", "211232"
+        "211214", "211232", "233111"
     ];
 
     private const byte Invalid = 0xFF;
-
-    // Stop pattern 2-3-3-1-1-1-2, packed as base-4 digits of (width - 1).
-    private const int StopKey = 6657;
 
     // 4^6 entries: element widths 1-4 map to base-4 digits, so lookup is a direct index.
     private static readonly byte[] Table = BuildTable();

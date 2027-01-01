@@ -165,6 +165,29 @@ public sealed class Code128Tests
     }
 
     [Test]
+    [Arguments(2, 1)]
+    [Arguments(2, -1)]
+    [Arguments(3, 2)]
+    [Arguments(3, -2)]
+    [Arguments(4, 2)]
+    [Arguments(4, -2)]
+    public async Task Reads_bars_printed_too_thick_or_too_thin(int module, int spread)
+    {
+        // All symbol values from 0 to 99 appear in the two texts.
+        string[] texts = [string.Concat(Enumerable.Range(32, 95).Select(c => (char)c)), "9596979899"];
+
+        foreach (var text in texts)
+        {
+            var symbols = text.All(char.IsAsciiDigit) ? C(text) : B(text);
+            var runs = RunLayout.Row(20 * module, RunLayout.Spread(Elements(symbols, module), spread));
+            var decoded = Decode(runs, new Code128Options(maxLength: 128));
+
+            await Assert.That(decoded.Select(d => d.Text)).IsEquivalentTo([text]);
+            await Assert.That(decoded[0].Validation.IsValid).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task MinimumModuleWidth_rejects_small_symbols()
     {
         var runs = Row(B("AB")); // 2 px modules

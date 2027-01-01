@@ -45,6 +45,10 @@ internal static class RunLayout
         return elements.ToArray();
     }
 
+    // Ink spread: every bar gains `pixels`, every space loses them. Negative values print the bars too thin.
+    public static int[] Spread(int[] elements, int pixels)
+        => elements.Select((width, i) => width + ((i & 1) == 0 ? pixels : -pixels)).ToArray();
+
     // Element-width digits ("212222") to pixels.
     public static IEnumerable<int> FromWidths(string widths, int moduleWidth)
         => widths.Select(c => (c - '0') * moduleWidth);
