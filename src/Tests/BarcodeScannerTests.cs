@@ -1,0 +1,254 @@
+﻿using BarBQ;
+using BarBQ.Barcodes.Patchcode;
+using BarBQ.Barcodes.Code128;
+using BarBQ.Barcodes.Code39;
+using BarBQ.Barcodes.Ean13;
+using BarBQ.Barcodes.TwoOfFiveInterleaved;
+
+namespace Tests;
+
+// Scanner-level behaviour: grouping, profiles, limits and guards. Per-symbology decoding lives in
+// Itf25Tests, Code128Tests, Code39FullAsciiTests, Ean13Tests and PatchCodeTests.
+public class BarcodeScannerTests
+{
+    // ---- Every page -------------------------------------------------------------------------------
+
+    public static IEnumerable<(string Format, string Name)> GetAllCases() => TestPages.All();
+
+    [Test]
+    [MethodDataSource(nameof(GetAllCases))]
+    public async Task ScanAllImages(string format, string name)
+    {
+        // Smoke test: every page decodes without throwing, and every result is well-formed.
+        var results = TestPages.Scan(format, name,
+            new Itf25Options(exactLength: 8, maximumBarcodes: 1),
+            new PatchCodeOptions(PatchCodeTypes.Patch2));
+
+        foreach (var result in results)
+        {
+            await Assert.That(result.Value).IsNotEmpty();
+            await Assert.That(result.Bounds.X).IsGreaterThanOrEqualTo(0);
+            await Assert.That(result.Bounds.Y).IsGreaterThanOrEqualTo(0);
+            await Assert.That(result.Bounds.Width).IsPositive();
+            await Assert.That(result.Bounds.Height).IsPositive();
+            await Assert.That(result.Confidence).IsBetween(0, 1);
+        }
+    }
+
+    public static IEnumerable<string> Formats() => TestPages.Formats;
+
+    [Test]
+    [MethodDataSource(nameof(Formats))]
+    public async Task Broken_image_yields_nothing(string format)
+    {
+        var results = TestPages.Scan(format, TestPages.NoBarcode,
+            new Itf25Options(), new Code128Options(), new Code39Options(), new Ean13Options(), new PatchCodeOptions());
+
+        await Assert.That(results).IsEmpty();
+    }
+
+    // ---- Scanned sheets: skew, ragged edges, dust and scratches --------------------------------------
+
+    public static IEnumerable<string> ScannerFormats() => TestPages.ScannerFormats;
+
+    [Test]
+    [MethodDataSource(nameof(ScannerFormats))]
+    public async Task Scanned_cover_yields_the_label_and_the_patch(string format)
+    {
+        var results = TestPages.Scan(format, "scan_cover",
+            new Itf25Options(exactLength: 8, maximumBarcodes: 1), new PatchCodeOptions(PatchCodeTypes.Patch2));
+
+        // Exact results: a page that yields nothing, or anything extra, fails.
+        await Assert.That(results.Values(BarcodeSymbology.Interleaved2Of5)).IsEquivalentTo(["00000001"]);
+        await Assert.That(results.Values(BarcodeSymbology.PatchCode)).IsEquivalentTo(["2"]);
+        await Assert.That(results).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(ScannerFormats))]
+    public async Task Only_the_upright_label_of_four_orientations_is_read(string format)
+    {
+        var results = TestPages.Scan(format, "scan_orientations",
+            new Itf25Options(exactLength: 8), new PatchCodeOptions(PatchCodeTypes.Patch2));
+
+        await Assert.That(results.Values(BarcodeSymbology.Interleaved2Of5)).IsEquivalentTo(["77777777"]);
+        await Assert.That(results.Values(BarcodeSymbology.PatchCode)).IsEquivalentTo(["2"]);
+        await Assert.That(results).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments("scan_divider_2", "22222222")]
+    [Arguments("scan_divider_3", "33333333")]
+    [Arguments("scan_divider_4", "44444444")]
+    [Arguments("scan_divider_5", "55555555")]
+    public async Task Every_printed_label_is_reported_once(string name, string value)
+    {
+        // No MaxBarcodes: the count is the number of labels on paper, although a scratch crosses each one.
+        foreach (var format in TestPages.ScannerFormats)
+        {
+            var results = TestPages.Scan(format, name, new Itf25Options(exactLength: 8));
+
+            await Assert.That(results.Values(BarcodeSymbology.Interleaved2Of5)).IsEquivalentTo([value, value]);
+        }
+    }
+
+    [Test]
+    public async Task A_grouping_distance_below_the_scratch_splits_labels()
+    {
+        // Guards the pages themselves: without the scratch the test above could not catch a smaller default.
+        var scanner = new BarcodeScanner(new BarcodeScannerOptions
+        {
+            Grouping = new ScanGroupingOptions(2, 4, 0.5f, 0.35f)
+        });
+
+        var results = TestPages.Scan("TIFF_G4", "scan_divider_2", scanner, new Itf25Options(exactLength: 8));
+
+        // Two labels are printed. Dust may split a label further, so the exact count is not the point.
+        await Assert.That(results).Count().IsGreaterThan(2);
+    }
+
+    // ---- Profiles ---------------------------------------------------------------------------------
+
+    [Test]
+    public async Task A_profile_that_reached_MaxBarcodes_stops_occupying_groups()
+    {
+        // Code 39 "AB" on top, then "CD" next to ITF "123456". Code 39 is complete after "AB". If its profile
+        // stayed active, "CD" would compete with the ITF barcode for the only group.
+        var page = new SyntheticPage(900, 320)
+            .Draw(Code39TestEncoder.Elements("AB"), 60, 20, 60)
+            .Draw(Code39TestEncoder.Elements("CD"), 60, 200, 60)
+            .Draw(Itf25TestEncoder.Elements("123456"), 500, 200, 60);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner(new BarcodeScannerOptions { GroupCapacity = 1 })
+            .Scan(stream, new Code39Options(maximumBarcodes: 1), new Itf25Options());
+
+        await Assert.That(results.Select(r => r.Value))
+            .IsEquivalentTo(["AB", "123456"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Group_capacity_exceeded_keeps_the_strongest_candidates()
+    {
+        // "1234" and "5678" start first and fill both groups. "9012" starts lower and replaces only one of them.
+        var page = new SyntheticPage(1300, 160)
+            .Draw(Itf25TestEncoder.Elements("1234"), 60, 20, 100)
+            .Draw(Itf25TestEncoder.Elements("5678"), 460, 60, 20)
+            .Draw(Itf25TestEncoder.Elements("9012"), 860, 70, 10);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner(new BarcodeScannerOptions { GroupCapacity = 2 }).Scan(stream, new Itf25Options());
+
+        await Assert.That(results.Select(r => r.Value)).Contains("1234");
+    }
+
+    [Test]
+    public async Task Identical_options_are_separate_profiles()
+    {
+        var results = TestPages.Scan("PNG", TestPages.ItfMultiple,
+            new Itf25Options(exactLength: 8, maximumBarcodes: 1),
+            new Itf25Options(exactLength: 8, maximumBarcodes: 1));
+
+        await Assert.That(results.Select(r => r.ProfileId).Order()).IsEquivalentTo([0, 1],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task More_than_sixteen_profiles_throws()
+    {
+        using var stream = new MemoryStream();
+        var profiles = Enumerable.Repeat<BarcodeOptionProfile>(new Itf25Options(), 17).ToArray();
+
+        await Assert.That(() => new BarcodeScanner().Scan(stream, profiles)).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task A_scan_can_be_enumerated_once()
+    {
+        await using var stream = TestPages.Open("PNG", TestPages.PatchSheet);
+        var scan = new BarcodeScanner().Enumerate(stream, new PatchCodeOptions());
+
+        foreach (var _ in scan)
+        {
+        }
+
+        await Assert.That(() =>
+        {
+            foreach (var _ in scan)
+            {
+            }
+        }).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task Enumerate_and_Scan_return_the_same_results()
+    {
+        var scanned = TestPages.Scan("PNG", TestPages.ItfMultiple, new Itf25Options(exactLength: 8));
+
+        var enumerated = new List<ManagedBarcodeResult>();
+        await using (var stream = TestPages.Open("PNG", TestPages.ItfMultiple))
+        {
+            foreach (var result in new BarcodeScanner().Enumerate(stream, new Itf25Options(exactLength: 8)))
+            {
+                enumerated.Add(result.ToManaged());
+            }
+        }
+
+        await Assert.That(enumerated).IsEquivalentTo(scanned, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // ---- Scanner options --------------------------------------------------------------------------
+
+    [Test]
+    public async Task RowStep_two_still_finds_every_barcode()
+    {
+        var everyRow = TestPages.Scan("PNG", TestPages.ItfMultiple, new Itf25Options(exactLength: 8));
+        var everySecondRow = TestPages.Scan("PNG", TestPages.ItfMultiple, new BarcodeScanner(new BarcodeScannerOptions { RowStep = 2 }),
+            new Itf25Options(exactLength: 8));
+
+        await Assert.That(everySecondRow.Values(BarcodeSymbology.Interleaved2Of5))
+            .IsEquivalentTo(everyRow.Values(BarcodeSymbology.Interleaved2Of5));
+    }
+
+    [Test]
+    public async Task MinimumContrast_treats_faint_rows_as_blank()
+    {
+        // Gray 120 bars on gray 140 paper: a contrast of 20, below the default floor of 40.
+        var page = new SyntheticPage(500, 120).Draw(Itf25TestEncoder.Elements("123456"), 60, 20, 60);
+
+        using (var stream = page.ToPng(paper: 140, ink: 120))
+            await Assert.That(new BarcodeScanner().Scan(stream, new Itf25Options())).IsEmpty();
+
+        using (var stream = page.ToPng(paper: 140, ink: 120))
+            await Assert.That(new BarcodeScanner(new BarcodeScannerOptions { MinimumContrast = 0 }).Scan(stream, new Itf25Options())
+                .Select(r => r.Value)).IsEquivalentTo(["123456"]);
+    }
+
+    [Test]
+    public async Task Default_grouping_distance_is_eight_rows()
+    {
+        await Assert.That(ScanGroupingOptions.Default.MaximumLineDistance).IsEqualTo(8);
+        await Assert.That(new ScanGroupingOptions().MaximumLineDistance).IsEqualTo(8);
+    }
+
+    [Test]
+    [Arguments(0, 1, 40)]     // group capacity
+    [Arguments(32, 0, 40)]    // row step
+    [Arguments(32, 9, 40)]    // row step beyond MaximumLineDistance (8) would skip whole groups
+    [Arguments(32, 1, -1)]    // contrast
+    [Arguments(32, 1, 256)]
+    public async Task Constructor_guards(int groupCapacity, int rowStep, int minimumContrast)
+    {
+        await Assert.That(() => new BarcodeScanner(new BarcodeScannerOptions
+        {
+            GroupCapacity = groupCapacity, RowStep = rowStep, MinimumContrast = minimumContrast
+        })).Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task Null_stream_throws()
+    {
+        await Assert.That(() => new BarcodeScanner().Scan(null!, new Itf25Options())).Throws<ArgumentNullException>();
+        await Assert.That(() => new BarcodeScanner().Enumerate(null!, new Itf25Options())).Throws<ArgumentNullException>();
+    }
+}

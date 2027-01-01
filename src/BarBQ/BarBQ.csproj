@@ -1,0 +1,52 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<TargetFramework>net11.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<IsAotCompatible>True</IsAotCompatible>
+		<AnalysisLevel>latest-recommended</AnalysisLevel>
+		<Platforms>x86;x64;ARM64;ARM32;AnyCPU</Platforms>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<PackageId>BarBQ</PackageId>
+		<Title>BarBQ</Title>
+		<Description>Hot off the grill, row by row. A high-performance, allocation-conscious 1D barcode reader for .NET 11.
+Streams TIFF, JPEG, PNG and BMP images row by row and decodes Interleaved 2 of 5 (ITF-14), Code 128, Code 39, EAN-13 and patch codes in a single pass.
+AOT-compatible, without unsafe code.</Description>
+		<PackageTags>barcode;barcode-reader;barcode-scanner;1d-barcode;code128;code39;ean13;itf;itf14;interleaved-2of5;patch-code;tiff;document-scanning;scanner;skiasharp;libtiff;nativeaot;aot;simd;zero-allocation;high-performance;dotnet</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageProjectUrl>https://github.com/F1schk0pp/BarBQ</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/F1schk0pp/BarBQ</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<RootNamespace>BarBQ</RootNamespace>
+		<Authors>F1schk0pp</Authors>
+		<Company>F1schk0pp</Company>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<PackageIcon>icon.png</PackageIcon>
+		<ApplicationIcon>icon.ico</ApplicationIcon>
+	</PropertyGroup>
+
+	<ItemGroup>
+	  <Content Include="icon.ico" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="..\..\icon.png" Pack="true" PackagePath="\" />
+		<None Include="..\..\README.md" Pack="true" PackagePath="\" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
+
+		<PackageReference Include="SkiaSharp" Version="4.159.0" />
+		<PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
+		<PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+	</ItemGroup>
+
+</Project>
