@@ -18,7 +18,7 @@
 Streams TIFF, JPEG, PNG and BMP images row by row and decodes Interleaved 2 of 5 (ITF-14), Code 128, Code 39, EAN-13 and patch codes in a single pass.
 AOT-compatible, without unsafe code.</Description>
 		<PackageTags>barcode;barcode-reader;barcode-scanner;1d-barcode;code128;code39;ean13;itf;itf14;interleaved-2of5;patch-code;tiff;document-scanning;scanner;skiasharp;libtiff;nativeaot;aot;simd;zero-allocation;high-performance;dotnet</PackageTags>
-		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageReadmeFile>readme.md</PackageReadmeFile>
 		<PackageProjectUrl>https://github.com/F1schk0pp/BarBQ</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/F1schk0pp/BarBQ</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>
@@ -33,20 +33,21 @@ AOT-compatible, without unsafe code.</Description>
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <Content Include="icon.ico" />
+	  <Content Include="icon.ico" Pack="false" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<None Include="..\..\icon.png" Pack="true" PackagePath="\" />
-		<None Include="..\..\README.md" Pack="true" PackagePath="\" />
+		<None Include="..\..\readme.md" Pack="true" PackagePath="\" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
 
 		<PackageReference Include="SkiaSharp" Version="4.159.0" />
-		<PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
-		<PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+		<!-- Both without a condition: it would be evaluated where the package is built, not where it is used. -->
+		<PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+		<PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
 	</ItemGroup>
 
 </Project>
