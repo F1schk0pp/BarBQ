@@ -46,7 +46,11 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
         return Open(stream, LibTiffDecoderOptions.Default);
     }
 
-    public static LibTiffRowReader Open(Stream stream, in LibTiffDecoderOptions options)
+    public static LibTiffRowReader Open(Stream stream, in RowReaderOptions options, CancellationToken cancellationToken)
+        => Open(stream, options.Tiff, cancellationToken);
+
+    public static LibTiffRowReader Open(Stream stream, in LibTiffDecoderOptions options,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
         options.Validate();
@@ -117,7 +121,7 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
         }
 
         tiff.Dispose();
-        var image = LibTiffRasterDecoder.Decode(stream, in options);
+        var image = LibTiffRasterDecoder.Decode(stream, in options, cancellationToken);
         return new LibTiffRowReader
         {
             _mode = Mode.Fallback,

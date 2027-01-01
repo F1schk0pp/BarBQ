@@ -6,6 +6,8 @@ using BarBQ.Barcodes.Code39;
 using BarBQ.Barcodes.Ean13;
 using BarBQ.Barcodes.Patchcode;
 using BarBQ.Barcodes.TwoOfFiveInterleaved;
+using BarBQ.ImageDecoder;
+using BarBQ.ImageDecoder.TiffImageDecoder;
 
 namespace BarBQ;
 
@@ -88,6 +90,12 @@ public sealed class BarcodeScannerOptions
     // Rows whose darkest and brightest gray value differ by less than this are treated as blank.
     // 0 disables the floor. Applies to grayscale and RGB rows; bilevel rows are already thresholded.
     public int MinimumContrast { get; init; } = GrayRunExtractor.DefaultMinimumContrast;
+
+    // TIFF page, size limit, damaged files and LibTiff's messages. Ignored by readers for other formats.
+    public LibTiffDecoderOptions Tiff { get; init; } = LibTiffDecoderOptions.Default;
+
+    // EXIF orientation, size limit and damaged files for every other format.
+    public SkiaDecoderOptions Skia { get; init; } = SkiaDecoderOptions.Default;
 }
 
 public sealed class BarcodeScanner : BarcodeScanner<ImageRowReader>
@@ -120,11 +128,15 @@ public class BarcodeScanner<TReader> where TReader : struct, IRasterRowReader<TR
     private readonly int _rowStep;
     private readonly ScanGroupingOptions _grouping;
     private readonly int _minimumContrast;
+    private readonly RowReaderOptions _readerOptions = RowReaderOptions.Default;
 
     public BarcodeScanner(BarcodeScannerOptions options)
         : this((options ?? throw new ArgumentNullException(nameof(options))).GroupCapacity, options.Grouping,
             options.RowStep, options.MinimumContrast)
     {
+        options.Tiff.Validate();
+        options.Skia.Validate();
+        _readerOptions = new RowReaderOptions(options.Tiff, options.Skia);
     }
 
     // rowStep = N scans every Nth row. The reader still decodes every row (2-D codecs such as G4 require
@@ -150,22 +162,58 @@ public class BarcodeScanner<TReader> where TReader : struct, IRasterRowReader<TR
 
     public BarcodeScan<TReader> Enumerate(Stream imageStream, params ReadOnlySpan<BarcodeOptionProfile> options)
     {
-        ArgumentNullException.ThrowIfNull(imageStream);
-
-        return new BarcodeScan<TReader>(imageStream, new BarcodeOptionSet(options), _groupCapacity, _grouping, _rowStep, _minimumContrast);
+        return Enumerate(imageStream, CancellationToken.None, options);
     }
 
-    public IReadOnlyList<ManagedBarcodeResult> Scan(Stream imageStream, params ReadOnlySpan<BarcodeOptionProfile> options)
+    // The token is checked before every row. A cancelled scan throws OperationCanceledException.
+    public BarcodeScan<TReader> Enumerate(Stream imageStream, CancellationToken cancellationToken,
+        params ReadOnlySpan<BarcodeOptionProfile> options)
     {
         ArgumentNullException.ThrowIfNull(imageStream);
 
+        return new BarcodeScan<TReader>(imageStream, new BarcodeOptionSet(options), Settings(cancellationToken), in _readerOptions);
+    }
+
+    // No decoding and no copy: for pixels that are already in memory, for example from a TWAIN transfer.
+    public ImageBufferScan Enumerate(ImageBuffer image, params ReadOnlySpan<BarcodeOptionProfile> options)
+        => Enumerate(image, CancellationToken.None, options);
+
+    public ImageBufferScan Enumerate(ImageBuffer image, CancellationToken cancellationToken,
+        params ReadOnlySpan<BarcodeOptionProfile> options)
+        => new(image, new BarcodeOptionSet(options), Settings(cancellationToken));
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(Stream imageStream, params ReadOnlySpan<BarcodeOptionProfile> options)
+        => Scan(imageStream, CancellationToken.None, options);
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(Stream imageStream, CancellationToken cancellationToken,
+        params ReadOnlySpan<BarcodeOptionProfile> options)
+    {
         var results = new List<ManagedBarcodeResult>();
 
-        foreach (var item in Enumerate(imageStream, options))
+        foreach (var item in Enumerate(imageStream, cancellationToken, options))
         {
             results.Add(item.ToManaged());
         }
 
         return results.AsReadOnly();
     }
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(ImageBuffer image, params ReadOnlySpan<BarcodeOptionProfile> options)
+        => Scan(image, CancellationToken.None, options);
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(ImageBuffer image, CancellationToken cancellationToken,
+        params ReadOnlySpan<BarcodeOptionProfile> options)
+    {
+        var results = new List<ManagedBarcodeResult>();
+
+        foreach (var item in Enumerate(image, cancellationToken, options))
+        {
+            results.Add(item.ToManaged());
+        }
+
+        return results.AsReadOnly();
+    }
+
+    private ScanSettings Settings(CancellationToken cancellationToken)
+        => new(_groupCapacity, _grouping, _rowStep, _minimumContrast, cancellationToken);
 }

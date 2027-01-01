@@ -79,6 +79,32 @@ internal static class PageEncoder
         });
     }
 
+    // One uncompressed 8-bit directory per page.
+    public static byte[] TiffPages(params GrayPage[] pages)
+    {
+        using var stream = new MemoryStream();
+        using (var tiff = Tiff.ClientOpen("generated", "w", stream, new KeepOpenStream())
+                          ?? throw new InvalidOperationException("Cannot create the TIFF."))
+        {
+            foreach (var page in pages)
+            {
+                tiff.SetField(TiffTag.IMAGEWIDTH, page.Width);
+                tiff.SetField(TiffTag.IMAGELENGTH, page.Height);
+                tiff.SetField(TiffTag.BITSPERSAMPLE, 8);
+                tiff.SetField(TiffTag.SAMPLESPERPIXEL, 1);
+                tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK);
+                tiff.SetField(TiffTag.ROWSPERSTRIP, page.Height);
+
+                for (var y = 0; y < page.Height; y++)
+                    WriteRow(tiff, page.Pixels.AsSpan(y * page.Width, page.Width).ToArray(), y);
+
+                tiff.WriteDirectory();
+            }
+        }
+
+        return stream.ToArray();
+    }
+
     private static byte[] WriteTiff(GrayPage page, Compression compression, int rowsPerStrip, Action<Tiff> write)
     {
         using var stream = new MemoryStream();

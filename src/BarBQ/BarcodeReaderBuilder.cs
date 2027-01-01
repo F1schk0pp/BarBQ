@@ -149,11 +149,17 @@ public class BarcodeReaderConfiguration<TReader>
         _profiles = [.. profiles];
     }
 
-    public BarcodeScan<TReader> Enumerate(Stream imageStream)
-        => _barcodeScanner.Enumerate(imageStream, _profiles);
+    public BarcodeScan<TReader> Enumerate(Stream imageStream, CancellationToken cancellationToken = default)
+        => _barcodeScanner.Enumerate(imageStream, cancellationToken, _profiles);
 
-    public IReadOnlyList<ManagedBarcodeResult> Scan(Stream imageStream)
-        => _barcodeScanner.Scan(imageStream, _profiles);
+    public ImageBufferScan Enumerate(ImageBuffer image, CancellationToken cancellationToken = default)
+        => _barcodeScanner.Enumerate(image, cancellationToken, _profiles);
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(Stream imageStream, CancellationToken cancellationToken = default)
+        => _barcodeScanner.Scan(imageStream, cancellationToken, _profiles);
+
+    public IReadOnlyList<ManagedBarcodeResult> Scan(ImageBuffer image, CancellationToken cancellationToken = default)
+        => _barcodeScanner.Scan(image, cancellationToken, _profiles);
 
     public static implicit operator ReadOnlySpan<BarcodeOptionProfile>(
         BarcodeReaderConfiguration<TReader> configuration) => configuration._profiles;

@@ -15,7 +15,9 @@ public struct ImageRowReader : IRasterRowReader<ImageRowReader>
     public readonly int RowByteLength => _isTiff ? _tiff.RowByteLength : _skia.RowByteLength;
     public readonly bool IsStreaming => _isTiff ? _tiff.IsStreaming : _skia.IsStreaming;
 
-    public static ImageRowReader Open(Stream stream)
+    public static ImageRowReader Open(Stream stream) => Open(stream, RowReaderOptions.Default, CancellationToken.None);
+
+    public static ImageRowReader Open(Stream stream, in RowReaderOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanRead || !stream.CanSeek)
@@ -25,8 +27,8 @@ public struct ImageRowReader : IRasterRowReader<ImageRowReader>
         var read = stream.ReadAtLeast(header, header.Length, false);
         stream.Position = 0;
         return read == header.Length && IsTiffHeader(header)
-            ? new ImageRowReader { _isTiff = true, _tiff = LibTiffRowReader.Open(stream) }
-            : new ImageRowReader { _skia = SkiaRowReader.Open(stream) };
+            ? new ImageRowReader { _isTiff = true, _tiff = LibTiffRowReader.Open(stream, options.Tiff, cancellationToken) }
+            : new ImageRowReader { _skia = SkiaRowReader.Open(stream, options.Skia) };
     }
 
     // II*\0, MM\0*, and the BigTIFF variants II+\0, MM\0+.

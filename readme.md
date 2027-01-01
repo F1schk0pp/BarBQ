@@ -20,10 +20,11 @@ BarBQ is a high-performance, allocation-conscious 1D barcode reader for .NET 11.
 
 The default reader (`ImageRowReader`) looks at the first four bytes of the stream:
 
-- **TIFF and BigTIFF** go to [LibTiff.NET](https://www.nuget.org/packages/BitMiracle.LibTiff.NET). Stripped, top-left, single-sample grayscale TIFFs (1-bit, and 8/16/32/64-bit integer or float) are streamed row by row with any codec (G3, G4, LZW, ZIP, PackBits, RLE, JPEG, uncompressed). Tiled, flipped, palette, RGB, CMYK and alpha TIFFs fall back to a full decode. Only the first page is read.
+- **TIFF and BigTIFF** go to [LibTiff.NET](https://www.nuget.org/packages/BitMiracle.LibTiff.NET). Stripped, top-left, single-sample grayscale TIFFs (1-bit, and 8/16/32/64-bit integer or float) are streamed row by row with any codec (G3, G4, LZW, ZIP, PackBits, RLE, JPEG, uncompressed). Tiled, flipped, palette, RGB, CMYK and alpha TIFFs fall back to a full decode. One page is read per scan: the first, or the one set with `LibTiffDecoderOptions.DirectoryIndex`.
 - **Everything else** (JPEG, progressive JPEG, PNG, BMP, and WebP or the first GIF frame where the native Skia build supports them) goes to [SkiaSharp](https://www.nuget.org/packages/SkiaSharp). Top-down images with an upright orientation are streamed by scanline. Bottom-up BMPs and EXIF-rotated photos fall back to a full decode, with the EXIF orientation applied.
 - Rows reach the decoders as packed bilevel or 8-bit grayscale. Colour is converted to luma per row.
 - The stream must be readable and seekable.
+- **Images in memory** are scanned without a file through `ImageBuffer` (see below).
 
 ### Behaviour
 
@@ -142,6 +143,48 @@ var tiffOnly = builder.Build(new BarcodeScanner<LibTiffRowReader>());
 `Build(BarcodeScannerOptions)` creates the scanner immediately, so invalid scanner options fail in `Build`: `RowStep = 0` throws `ArgumentOutOfRangeException`, and `null` throws `ArgumentNullException`. The overloads that take a scanner throw `ArgumentNullException` in `Build` for a `null` scanner. Every overload first checks for at least one barcode type, so an empty builder throws `InvalidOperationException` even when the scanner is also `null`.
 
 `LibTiffRowReader` reads TIFF only: a PNG passed to `tiffOnly.Scan` throws `InvalidDataException`. `SkiaRowReader` is the non-TIFF counterpart. Scanners hold no per-scan state, so one instance can serve every configuration and image.
+
+### Decoder options
+
+`Tiff` and `Skia` in `BarcodeScannerOptions` reach the reader that opens the file:
+
+```csharp
+using BarBQ.ImageDecoder;
+using BarBQ.ImageDecoder.TiffImageDecoder;
+
+var config = builder.Build(new BarcodeScannerOptions
+{
+    // Second page, and a damaged strip does not end the scan
+    Tiff = new LibTiffDecoderOptions(directoryIndex: 1, stopOnError: false, diagnostics: m => logger.LogWarning("{Tiff}", m)),
+
+    // Read what is there of a truncated JPEG or PNG
+    Skia = new SkiaDecoderOptions(stopOnError: false),
+});
+```
+
+`diagnostics` receives every LibTiff warning and error of the scan. Without it they go to the console, as LibTiff does by default. An `InvalidDataException` for a broken TIFF contains the first and the last LibTiff error in either case.
+
+### Images in memory
+
+`ImageBuffer` describes pixels you already have, for example a TWAIN memory transfer. Nothing is copied or encoded:
+
+```csharp
+// 1 bit per pixel, 1 = white
+var image = new ImageBuffer(width, height, strideBytes, SourcePixelFormat.BilevelPacked, pixels, blackIsZero: true);
+
+foreach (var barcode in config.Enumerate(image))
+    Console.WriteLine(barcode.Value);
+```
+
+`Grayscale8` and `Rgb24` work the same way. Rows must be stored top-down. `Scan(image)` returns the list instead. The pixels must stay unchanged until the scan ends.
+
+### Cancelling a scan
+
+`Scan` and `Enumerate` accept a `CancellationToken` as second argument and throw `OperationCanceledException`. The token is checked before every row. An image that needs a full decode first, such as an EXIF-rotated JPEG, cannot be interrupted during that decode.
+
+```csharp
+var results = config.Scan(stream, cancellationToken);
+```
 
 ### Using the scanner directly
 
@@ -287,6 +330,8 @@ Pass these to `Build(BarcodeScannerOptions)` or to the `BarcodeScanner` construc
 | `RowStep` | 1 | Decode every Nth row. Must be between 1 and `Grouping.MaximumLineDistance`. Every row is still read, because codecs such as G4 need it. |
 | `MinimumContrast` | 40 | Rows whose darkest and brightest gray differ by less than this are blank. 0-255; 0 disables it. Bilevel rows are not affected. |
 | `Grouping` | `ScanGroupingOptions.Default` | How row hits are merged into one barcode (below). |
+| `Tiff` | `LibTiffDecoderOptions.Default` | Page, error handling, memory limit and diagnostics for TIFF files. |
+| `Skia` | `SkiaDecoderOptions.Default` | Error handling and memory limit for all other files. |
 
 `ScanGroupingOptions(minimumMatchingLines, maximumLineDistance, minimumOverlapFraction, maximumNarrowWidthDifference)` defaults to `(2, 8, 0.5, 0.35)`. A barcode needs hits on 2 rows. Hits up to 8 rows apart with at least 50 percent horizontal overlap and a narrow-width difference of at most 35 percent join the same group. A smaller distance splits one label into two results on scans with damaged rows.
 
@@ -298,7 +343,7 @@ Damaged rows can also decode to a different value. If two groups of one profile 
 |---|---|---|
 | Profiles per scan | 16 | `ArgumentException` when the scan starts (also for a built configuration with 17 `Add...` calls). |
 | Decoded text length | 128 characters | `ArgumentOutOfRangeException` for `ExactLength`, `ArgumentException` for `Length`, when the scan starts. |
-| Image width | 65,535 pixels | `InvalidDataException` when the scan starts. |
+| Image width | 65,535 pixels | `InvalidDataException` when the scan starts, `ArgumentOutOfRangeException` from the `ImageBuffer` constructor. |
 | Active groups | `GroupCapacity` (32) | The candidate seen in the fewest rows is dropped and the scan continues. |
 
 ## Code 39 modes

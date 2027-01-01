@@ -44,6 +44,10 @@ public struct SkiaRowReader : IRasterRowReader<SkiaRowReader>
         return Open(stream, SkiaDecoderOptions.Default);
     }
 
+    // Skia decodes a whole image in one native call, so only streamed images can be cancelled while they are read.
+    public static SkiaRowReader Open(Stream stream, in RowReaderOptions options, CancellationToken cancellationToken)
+        => Open(stream, options.Skia);
+
     public static SkiaRowReader Open(Stream stream, in SkiaDecoderOptions options)
     {
         options.Validate();

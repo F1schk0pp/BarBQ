@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using BarBQ.BarcodeDecoder;
 
 namespace BarBQ;
 
@@ -11,6 +12,10 @@ public interface IRasterRowReader<out TSelf> : IDisposable
     where TSelf : struct, IRasterRowReader<TSelf>
 {
     static abstract TSelf Open(Stream stream);
+
+    // Used by the scanner. Override it to support decoder options, or cancellation while the whole image is decoded.
+    static virtual TSelf Open(Stream stream, in RowReaderOptions options, CancellationToken cancellationToken)
+        => TSelf.Open(stream);
 
     int Width { get; }
     int Height { get; }

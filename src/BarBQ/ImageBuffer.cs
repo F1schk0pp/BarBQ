@@ -1,5 +1,6 @@
 namespace BarBQ;
 
+// An image in memory. The caller owns the pixels; BarcodeScanner reads them in place.
 public readonly ref struct ImageBuffer
 {
     private readonly ReadOnlySpan<byte> _pixels;
@@ -13,8 +14,9 @@ public readonly ref struct ImageBuffer
     public ImageBuffer(int width, int height, int stride, SourcePixelFormat format,
         ReadOnlySpan<byte> pixels, bool blackIsZero = true)
     {
-        if (width <= 0 || width > int.MaxValue - 2 || height <= 0)
-            throw new ArgumentOutOfRangeException(nameof(width));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(width, BarcodeLimits.MaxImageWidth);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         var rowBytes = format switch
         {
             SourcePixelFormat.BilevelPacked => ((long)width + 7) / 8,
