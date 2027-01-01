@@ -485,6 +485,16 @@ public ref struct BarcodeEnumerator<TReader>
         {
             ref var group = ref _groups[index];
             var count = group.Count;
+
+            if (count >= _grouping.MinimumMatchingLines && IsDisplaced(index, out var undecided))
+            {
+                // Still waiting for the neighbour to grow or to end; the group is checked again after the next row.
+                if (undecided)
+                    return false;
+
+                count = 0;
+            }
+
             group.Count = 0;
 
             if (count < _grouping.MinimumMatchingLines)
@@ -512,11 +522,82 @@ public ref struct BarcodeEnumerator<TReader>
             _maxWide = group.MaxWide;
             _confidence = group.QualitySum / count;
             _hasCurrent = true;
+            MarkRivals(index, count);
 
             if (_tracking)
                 RegisterResult(profile);
 
             return true;
+        }
+
+        // A few damaged rows of a label can decode to another value and form a group of their own. That group often ends
+        // before the label does, so it must not be reported, or use up MaxBarcodes, while a stronger one is open.
+        private readonly bool IsDisplaced(int index, out bool undecided)
+        {
+            undecided = false;
+            ref readonly var group = ref _groups[index];
+
+            if (group.RivalCount > group.Count && IsSameLabel(in group, int.MinValue, group.RivalLastRow))
+                return true;
+
+            for (var i = 0; i < _groups.Length; i++)
+            {
+                ref readonly var other = ref _groups[i];
+
+                if (i == index || other.Count == 0 || !SharesColumns(in group, in other) ||
+                    !IsSameLabel(in group, other.FirstRow, other.LastRow))
+                    continue;
+
+                if (other.Count > group.Count)
+                {
+                    undecided = false;
+                    return true;
+                }
+
+                // The neighbour has just started and may still outgrow this group.
+                if (_row < _height && _row - other.LastRow <= _grouping.MaximumLineDistance)
+                    undecided = true;
+            }
+
+            return undecided;
+        }
+
+        // Damage at the lower edge of a label ends after the label itself, so the finished group leaves a note.
+        private readonly void MarkRivals(int index, int count)
+        {
+            ref readonly var finished = ref _groups[index];
+
+            for (var i = 0; i < _groups.Length; i++)
+            {
+                ref var other = ref _groups[i];
+
+                if (i == index || other.Count == 0 || other.RivalCount >= count || !SharesColumns(in finished, in other))
+                    continue;
+
+                other.RivalCount = count;
+                other.RivalLastRow = finished.LastRow;
+            }
+        }
+
+        private readonly bool SharesColumns(in BarcodeGroup a, in BarcodeGroup b)
+        {
+            if (a.ProfileId != b.ProfileId)
+                return false;
+
+            var overlap = Math.Min(a.MaxX, b.MaxX) - Math.Max(a.MinX, b.MinX);
+            return overlap >= Math.Min(a.MaxX - a.MinX, b.MaxX - b.MinX) * _grouping.MinimumOverlapFraction;
+        }
+
+        // Rows that interleave always belong to one label. Rows above or below it count as damage only if the group is
+        // no taller than MaximumLineDistance: a taller one is a second label printed close to the first.
+        private readonly bool IsSameLabel(in BarcodeGroup group, int firstRow, int lastRow)
+        {
+            if (group.FirstRow <= lastRow && group.LastRow >= firstRow)
+                return true;
+
+            var distance = group.FirstRow > lastRow ? group.FirstRow - lastRow : firstRow - group.LastRow;
+            return distance <= _grouping.MaximumLineDistance &&
+                group.LastRow - group.FirstRow < _grouping.MaximumLineDistance;
         }
 
         private void RegisterResult(int profile)

@@ -290,6 +290,8 @@ Pass these to `Build(BarcodeScannerOptions)` or to the `BarcodeScanner` construc
 
 `ScanGroupingOptions(minimumMatchingLines, maximumLineDistance, minimumOverlapFraction, maximumNarrowWidthDifference)` defaults to `(2, 8, 0.5, 0.35)`. A barcode needs hits on 2 rows. Hits up to 8 rows apart with at least 50 percent horizontal overlap and a narrow-width difference of at most 35 percent join the same group. A smaller distance splits one label into two results on scans with damaged rows.
 
+Damaged rows can also decode to a different value. If two groups of one profile cover the same columns and their rows interleave, only the group with more rows is reported. Directly above or below a stronger group, this applies to groups up to `maximumLineDistance` (8) rows high; taller ones count as a second label.
+
 ### Limits
 
 | Limit | Value | When exceeded |

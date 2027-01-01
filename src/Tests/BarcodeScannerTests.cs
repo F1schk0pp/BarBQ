@@ -107,6 +107,59 @@ public class BarcodeScannerTests
         await Assert.That(results).Count().IsGreaterThan(2);
     }
 
+    // ---- Damaged rows -----------------------------------------------------------------------------
+
+    [Test]
+    [Arguments(20, 1)]      // first rows of the label: the wrong value ends first and used up the quota
+    [Arguments(20, null)]
+    [Arguments(60, 1)]      // middle
+    [Arguments(60, null)]
+    [Arguments(117, 1)]     // last rows: the wrong value ends after the label
+    [Arguments(117, null)]
+    public async Task Damaged_rows_with_another_value_do_not_displace_the_label(int damagedRow, int? maximumBarcodes)
+    {
+        var page = new SyntheticPage(600, 200)
+            .Draw(Itf25TestEncoder.Elements("12345678"), 60, 20, 100)
+            .Fill(60, damagedRow, 400, 3, ink: false)
+            .Draw(Itf25TestEncoder.Elements("12345778"), 60, damagedRow, 3);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner().Scan(stream, new Itf25Options(maximumBarcodes: maximumBarcodes));
+
+        await Assert.That(results.Select(r => r.Value)).IsEquivalentTo(["12345678"]);
+    }
+
+    [Test]
+    public async Task Damage_followed_by_unreadable_rows_waits_for_the_label()
+    {
+        // 3 wrong rows, 6 blank rows, then the label: when the wrong group expires the label has only 3 rows.
+        var page = new SyntheticPage(600, 200)
+            .Draw(Itf25TestEncoder.Elements("12345778"), 60, 20, 3)
+            .Draw(Itf25TestEncoder.Elements("12345678"), 60, 29, 90);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner().Scan(stream, new Itf25Options(maximumBarcodes: 1));
+
+        await Assert.That(results.Select(r => r.Value)).IsEquivalentTo(["12345678"]);
+    }
+
+    [Test]
+    [Arguments(0, 12, 100)]
+    [Arguments(4, 12, 100)]
+    [Arguments(4, 100, 12)]
+    [Arguments(0, 100, 12)]
+    public async Task Labels_printed_close_together_are_both_reported(int gap, int firstHeight, int secondHeight)
+    {
+        var page = new SyntheticPage(600, 260)
+            .Draw(Itf25TestEncoder.Elements("12345678"), 60, 20, firstHeight)
+            .Draw(Itf25TestEncoder.Elements("12345778"), 60, 20 + firstHeight + gap, secondHeight);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner().Scan(stream, new Itf25Options());
+
+        await Assert.That(results.Select(r => r.Value)).IsEquivalentTo(["12345678", "12345778"]);
+    }
+
     // ---- Profiles ---------------------------------------------------------------------------------
 
     [Test]
