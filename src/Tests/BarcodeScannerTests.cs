@@ -162,7 +162,7 @@ public class BarcodeScannerTests
     }
 
     // Overwrites ImageWidth (tag 256) in the first directory of a little-endian TIFF.
-    private static void SetTiffWidth(Span<byte> file, int width)
+    internal static void SetTiffWidth(Span<byte> file, int width)
     {
         var directory = BinaryPrimitives.ReadInt32LittleEndian(file[4..]);
         var entries = BinaryPrimitives.ReadUInt16LittleEndian(file[directory..]);

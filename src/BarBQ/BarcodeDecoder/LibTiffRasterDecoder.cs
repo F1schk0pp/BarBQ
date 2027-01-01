@@ -49,8 +49,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
         cancellationToken.ThrowIfCancellationRequested();
         stream.Position = 0;
 
-        using var tiff = Tiff.ClientOpen("borrowed-stream", "rB", stream, TiffSupport.Adapter)
-            ?? throw new InvalidDataException("Cannot open TIFF stream.");
+        using var tiff = TiffSupport.Open(stream, in options);
 
         TiffSupport.SelectDirectory(tiff, in options);
         var info = TiffInfo.Read(tiff);
@@ -90,7 +89,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!tiff.ReadScanline(pixels, row * stride, row, 0) && options.StopOnError)
-                        throw new InvalidDataException("Cannot decode a TIFF scanline.");
+                        throw TiffSupport.Failure(tiff, "Cannot decode a TIFF scanline.");
                 }
             }
             else
@@ -108,7 +107,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                     {
                         ct.ThrowIfCancellationRequested();
                         var read = tiff.ReadEncodedTile(ty * across + tx, tileBuffer, 0, tileBytes);
-                        if (!TryAcceptRead(read, tileBytes, in options))
+                        if (!TryAcceptRead(tiff, read, tileBytes, in options))
                             continue;
                         int x0 = tx * tileWidth, y0 = ty * tileLength, xByte = x0 >> 3;
                         var copy = Math.Min(tileRowBytes, stride - xByte);
@@ -170,7 +169,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                     if (!tiff.ReadScanline(buffer, 0, y, 0))
                     {
                         if (options.StopOnError)
-                            throw new InvalidDataException("Cannot decode a TIFF scanline.");
+                            throw TiffSupport.Failure(tiff, "Cannot decode a TIFF scanline.");
                         continue;
                     }
 
@@ -197,7 +196,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                     {
                         ct.ThrowIfCancellationRequested();
                         var read = tiff.ReadEncodedTile(ty * across + tx, buffer, 0, tileBytes);
-                        if (!TryAcceptRead(read, tileBytes, in options))
+                        if (!TryAcceptRead(tiff, read, tileBytes, in options))
                             continue;
                         int x0 = tx * tileWidth, y0 = ty * tileLength;
                         var columns = Math.Min(tileWidth, info.Width - x0);
@@ -244,7 +243,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
             ?? throw new NotSupportedException("LibTiff cannot convert this TIFF to RGBA: " + error);
 
         if (info.Orientation != 1)
-            return DecodeRgbaWhole(image, in options, ct);
+            return DecodeRgbaWhole(tiff, image, in options, ct);
 
         int width = image.Width, height = image.Height;
         var pixelCount = (long)width * height;
@@ -283,7 +282,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                     if (!tiff.ReadRGBAStrip(y0, raster))
                     {
                         if (options.StopOnError)
-                            throw new InvalidDataException("LibTiff could not decode a TIFF strip.");
+                            throw TiffSupport.Failure(tiff, "LibTiff could not decode a TIFF strip.");
                         continue;
                     }
 
@@ -306,7 +305,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
                         if (!tiff.ReadRGBATile(x0, y0, raster))
                         {
                             if (options.StopOnError)
-                                throw new InvalidDataException("LibTiff could not decode a TIFF tile.");
+                                throw TiffSupport.Failure(tiff, "LibTiff could not decode a TIFF tile.");
                             continue;
                         }
 
@@ -337,7 +336,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
         }
     }
 
-    private static RasterImage DecodeRgbaWhole(TiffRgbaImage image, in LibTiffDecoderOptions options,
+    private static RasterImage DecodeRgbaWhole(Tiff tiff, TiffRgbaImage image, in LibTiffDecoderOptions options,
         CancellationToken ct)
     {
         int width = image.Width, height = image.Height;
@@ -353,7 +352,7 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
         {
             ct.ThrowIfCancellationRequested();
             if (!image.GetRaster(raster, 0, width, height))
-                throw new InvalidDataException("LibTiff could not decode the TIFF image data.");
+                throw TiffSupport.Failure(tiff, "LibTiff could not decode the TIFF image data.");
             ct.ThrowIfCancellationRequested();
             // RGBA rasters have a bottom-left origin; scanner pixels are top-down.
             for (var y = 0; y < height; y++)
@@ -397,10 +396,10 @@ public readonly struct LibTiffRasterDecoder : IRasterDecoder
             : (byte)((luma * a + 255 * (255 - a) + 127) / 255);
     }
 
-    private static bool TryAcceptRead(int read, int expected, in LibTiffDecoderOptions options)
+    private static bool TryAcceptRead(Tiff tiff, int read, int expected, in LibTiffDecoderOptions options)
     {
         if (read < 0 || (read < expected && options.StopOnError))
-            throw new InvalidDataException("Incomplete TIFF tile decode.");
+            throw TiffSupport.Failure(tiff, "Incomplete TIFF tile decode.");
         return read >= expected;
     }
 

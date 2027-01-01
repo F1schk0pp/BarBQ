@@ -54,8 +54,7 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
             throw new ArgumentException("A readable, seekable stream is required.", nameof(stream));
         stream.Position = 0;
 
-        var tiff = Tiff.ClientOpen("borrowed-stream", "rB", stream, TiffSupport.Adapter)
-            ?? throw new InvalidDataException("Cannot open TIFF stream.");
+        var tiff = TiffSupport.Open(stream, in options);
         try
         {
             TiffSupport.SelectDirectory(tiff, in options);
@@ -159,7 +158,7 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
             var skipped = tiff.ReadScanline(scratch, 0, _nextRow, 0);
             _nextRow++;
             if (!skipped && _stopOnError)
-                throw new InvalidDataException("Cannot decode a TIFF scanline.");
+                throw TiffSupport.Failure(tiff, "Cannot decode a TIFF scanline.");
         }
 
         var ok = tiff.ReadScanline(scratch, 0, row, 0);
@@ -167,7 +166,7 @@ public struct LibTiffRowReader : IRasterRowReader<LibTiffRowReader>
         if (!ok)
         {
             if (_stopOnError)
-                throw new InvalidDataException("Cannot decode a TIFF scanline.");
+                throw TiffSupport.Failure(tiff, "Cannot decode a TIFF scanline.");
             return false;
         }
 

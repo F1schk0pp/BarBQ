@@ -5,7 +5,8 @@ public readonly struct LibTiffDecoderOptions(
     long maximumDecodedBytes = 256L * 1024 * 1024,
     bool stopOnError = true,
     double floatBlackLevel = 0.0,
-    double floatWhiteLevel = 1.0)
+    double floatWhiteLevel = 1.0,
+    Action<string>? diagnostics = null)
 {
     // Zero-based TIFF directory (page).
     public int DirectoryIndex { get; } = directoryIndex;
@@ -20,6 +21,10 @@ public readonly struct LibTiffDecoderOptions(
     // Float samples map linearly from [black, white] to byte 0..255.
     public double FloatBlackLevel { get; } = floatBlackLevel;
     public double FloatWhiteLevel { get; } = floatWhiteLevel;
+
+    // Receives every LibTiff warning and error while the image is read, on the scanning thread. Without it they go to
+    // LibTiff's process-wide handler, which prints to the console. Errors are part of the exception message either way.
+    public Action<string>? Diagnostics { get; } = diagnostics;
 
     public static LibTiffDecoderOptions Default => new(0);
 
