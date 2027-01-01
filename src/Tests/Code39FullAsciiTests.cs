@@ -10,6 +10,20 @@ public sealed class Code39FullAsciiTests
         => new(code39Mode: mode, validateCheckDigit: check, maxLength: maxLength);
 
     [Test]
+    [Arguments(3, true)]   // 1X
+    [Arguments(6, true)]   // 2X
+    [Arguments(9, true)]   // 3X
+    [Arguments(15, true)]  // 5X
+    [Arguments(16, false)] // 5.33X: beyond the 5.3X of ISO/IEC 16388
+    public async Task Character_gaps_up_to_5_3_narrow_elements_are_read(int gap, bool read)
+    {
+        var runs = RunLayout.Row(40, Code39TestEncoder.Elements("ABC123", gap: gap));
+        var texts = RowDecode.All<Code39Decoder, Code39Options>(runs, Options(Code39Mode.Standard)).Select(r => r.Text);
+
+        await Assert.That(texts).IsEquivalentTo(read ? ["ABC123"] : Array.Empty<string>());
+    }
+
+    [Test]
     [Arguments("code39", "ABC-1234")]
     public async Task ScanCode39(string name, string result)
     {

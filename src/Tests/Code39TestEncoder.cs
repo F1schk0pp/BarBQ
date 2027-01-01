@@ -19,8 +19,8 @@ internal static class Code39TestEncoder
         "010100010", "010001010", "000101010", "010010100"
     ];
 
-    // One symbol "*raw*" as element widths (bar first). Narrow 3 px, wide 9 px, 3 px inter-character gap.
-    public static int[] Elements(string raw, int narrow = 3, int wide = 9)
+    // One symbol "*raw*" as element widths (bar first). Narrow 3 px, wide 9 px, inter-character gap = narrow by default.
+    public static int[] Elements(string raw, int narrow = 3, int wide = 9, int? gap = null)
     {
         var symbol = "*" + raw + "*";
         var elements = new List<int>(symbol.Length * 10);
@@ -33,7 +33,7 @@ internal static class Code39TestEncoder
             }
 
             if (i < symbol.Length - 1)
-                elements.Add(narrow);
+                elements.Add(gap ?? narrow);
         }
 
         return elements.ToArray();

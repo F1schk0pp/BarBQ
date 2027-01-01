@@ -4,6 +4,10 @@ namespace BarBQ.Barcodes.Code39;
 
 public readonly struct Code39Decoder : IBarcode1DDecoder<Code39Decoder, Code39Options>
 {
+    // ISO/IEC 16388 allows inter-character gaps of up to 5.3 narrow elements. The gap carries no data, and it stays
+    // well below the quiet zone of at least 10, so it cannot join two symbols.
+    private const float MaximumGap = 5.3f;
+
     public static BarcodeSymbology Symbology => BarcodeSymbology.Code39;
 
     public static void ValidateOptions(in Code39Options options)
@@ -72,8 +76,7 @@ public readonly struct Code39Decoder : IBarcode1DDecoder<Code39Decoder, Code39Op
                 var symbol = index + 9;
                 var rawLength = 0;
 
-                // The inter-character gap is a single narrow space.
-                var valid = symbol < runs.Length && runs[symbol] < narrow * 1.5f;
+                var valid = symbol < runs.Length && runs[symbol] <= narrow * MaximumGap;
                 if (valid)
                 {
                     end += runs[symbol];
@@ -129,7 +132,7 @@ public readonly struct Code39Decoder : IBarcode1DDecoder<Code39Decoder, Code39Op
                     }
 
                     var gap = symbol + 9;
-                    if (gap >= runs.Length || runs[gap] >= narrow * 1.5f)
+                    if (gap >= runs.Length || runs[gap] > narrow * MaximumGap)
                     {
                         valid = false;
                         break;
