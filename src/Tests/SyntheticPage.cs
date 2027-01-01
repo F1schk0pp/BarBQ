@@ -7,17 +7,17 @@ internal sealed record GrayPage(int Width, int Height, byte[] Pixels);
 // (grouping, MaxBarcodes, contrast floor, bounds) on barcodes whose content is known exactly.
 internal sealed class SyntheticPage(int width, int height)
 {
-    private readonly List<(int X, int Y, int Width, int Height, bool Ink)> _rectangles = [];
+    private readonly List<(int X, int Y, int Width, int Height, bool Ink, byte? Gray)> _rectangles = [];
     private float _skew;
     private int _scannerSeed = -1;
 
     // Elements start with a bar; bars run vertically from y to y + height.
-    public SyntheticPage Draw(int[] elements, int x, int y, int height)
+    public SyntheticPage Draw(int[] elements, int x, int y, int height, byte? gray = null)
     {
         for (var i = 0; i < elements.Length; x += elements[i++])
         {
             if ((i & 1) == 0)
-                Fill(x, y, elements[i], height);
+                Fill(x, y, elements[i], height, gray: gray);
         }
 
         return this;
@@ -35,9 +35,9 @@ internal sealed class SyntheticPage(int width, int height)
         return this;
     }
 
-    public SyntheticPage Fill(int x, int y, int width, int height, bool ink = true)
+    public SyntheticPage Fill(int x, int y, int width, int height, bool ink = true, byte? gray = null)
     {
-        _rectangles.Add((x, y, width, height, ink));
+        _rectangles.Add((x, y, width, height, ink, gray));
         return this;
     }
 
@@ -81,14 +81,14 @@ internal sealed class SyntheticPage(int width, int height)
         pixels.AsSpan().Fill(paper);
         var random = _scannerSeed < 0 ? null : new Random(_scannerSeed);
 
-        foreach (var (x, y, w, h, isInk) in _rectangles)
+        foreach (var (x, y, w, h, isInk, gray) in _rectangles)
         {
             for (var row = Math.Max(y, 0); row < Math.Min(y + h, height); row++)
             {
                 var shift = (int)(row * _skew);
                 var left = Math.Clamp(x + shift + Jitter(random), 0, width);
                 var right = Math.Clamp(x + w + shift + Jitter(random), left, width);
-                pixels.AsSpan(row * width + left, right - left).Fill(isInk ? ink : paper);
+                pixels.AsSpan(row * width + left, right - left).Fill(gray ?? (isInk ? ink : paper));
             }
         }
 

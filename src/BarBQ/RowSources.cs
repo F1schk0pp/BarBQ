@@ -189,30 +189,46 @@ public static class GrayRunExtractor
     // white row of 250..255 gets threshold 252 and paper or JPEG noise turns into black runs.
     public const int DefaultMinimumContrast = 40;
 
-    // Black = value below the row's midpoint threshold. Up to 64 pixels are compared per instruction
-    // (Vector512, else Vector256, else Vector128) and 64 pixels become one word; only the set transition
-    // bits are visited.
+    // Local contrast that overrides the row threshold, as a fraction (1/n) of the row's contrast. Only matters for a low
+    // MinimumContrast, where paper noise would otherwise become bars next to black print.
+    private const int LocalContrastDivisor = 8;
+
+    private const int BlockSize = 64;
+
+    // Black = value below the midpoint of the darkest and brightest pixel. The midpoint is taken over the row, unless the
+    // surroundings of a 64-pixel block need their own: gray bars in the same row as black print lie entirely above the
+    // midpoint of the row. Up to 64 pixels are compared per instruction (Vector512, else Vector256, else Vector128) and
+    // 64 pixels become one word; only the set transition bits are visited.
     public static int Extract(ReadOnlySpan<byte> gray, Span<int> runs,
         int minimumContrast = DefaultMinimumContrast)
     {
         if (gray.IsEmpty || runs.Length < gray.Length + 1)
             throw new ArgumentException("Row or run buffer is too small.");
 
-        var threshold = Threshold(gray, minimumContrast);
-        if (threshold < 0)
+        var content = Content(gray, out var row);
+        if (row.Contrast < minimumContrast)
             return BlankRow(gray.Length, runs);
 
-        var limit128 = Vector128.Create((byte)threshold);
-        var limit256 = Vector256.Create((byte)threshold);
-        var limit512 = Vector512.Create((byte)threshold);
+        var localContrast = Math.Max(minimumContrast, row.Contrast / LocalContrastDivisor);
+        var previousRange = GrayRange.Empty;
+        var range = BlockRange(gray, content, 0);
         var count = 1;
         var runStart = 0;
         runs[0] = 0;
         ulong previous = 1; // A virtual black pixel left of x = 0, so run zero is black (maybe empty).
 
-        for (var blockStart = 0; blockStart < gray.Length; blockStart += 64)
+        for (var blockStart = 0; blockStart < gray.Length; blockStart += BlockSize)
         {
-            var valid = Math.Min(64, gray.Length - blockStart);
+            // The neighbours belong to the window: a wide bar can fill a block completely.
+            var nextRange = BlockRange(gray, content, blockStart + BlockSize);
+            var threshold = Threshold(row, previousRange.Union(range).Union(nextRange), localContrast);
+            previousRange = range;
+            range = nextRange;
+
+            var limit128 = Vector128.Create((byte)threshold);
+            var limit256 = Vector256.Create((byte)threshold);
+            var limit512 = Vector512.Create((byte)threshold);
+            var valid = Math.Min(BlockSize, gray.Length - blockStart);
             ulong word = 0; // Bit i set = pixel blockStart + i is black.
             var k = 0;
 
@@ -262,8 +278,49 @@ public static class GrayRunExtractor
         return count;
     }
 
-    // Midpoint of the darkest and brightest pixel, or -1 when the row is too flat to hold bars.
-    private static int Threshold(ReadOnlySpan<byte> gray, int minimumContrast)
+    // The part of the row between the quiet zones. A dark run at either end is the scanner background beside the sheet,
+    // never a bar, because a barcode needs white space on both sides. It must not take part in the threshold.
+    private static Range Content(ReadOnlySpan<byte> gray, out GrayRange range)
+    {
+        range = Measure(gray);
+        var paper = range.Middle;
+        if (gray[0] >= paper && gray[^1] >= paper)
+            return ..;
+
+        var start = gray.IndexOfAnyInRange(paper, byte.MaxValue);
+        var end = gray.LastIndexOfAnyInRange(paper, byte.MaxValue) + 1;
+        range = Measure(gray[start..end]);
+        return start..end;
+    }
+
+    private static GrayRange BlockRange(ReadOnlySpan<byte> gray, Range content, int blockStart)
+    {
+        var start = Math.Max(blockStart, content.Start.GetOffset(gray.Length));
+        var end = Math.Min(blockStart + BlockSize, content.End.GetOffset(gray.Length));
+        return start < end ? Measure(gray[start..end]) : GrayRange.Empty;
+    }
+
+    // The row's midpoint stays in use as long as it separates the local dark and bright pixels clearly, so ordinary black
+    // on white is not affected by gray specks around it.
+    private static int Threshold(GrayRange row, GrayRange local, int minimumContrast)
+    {
+        var margin = local.Contrast / 4;
+        return local.Contrast < minimumContrast || (row.Middle >= local.Min + margin && row.Middle <= local.Max - margin)
+            ? row.Middle
+            : local.Middle;
+    }
+
+    private readonly record struct GrayRange(byte Min, byte Max)
+    {
+        public static GrayRange Empty => new(byte.MaxValue, byte.MinValue);
+
+        public int Contrast => Max - Min; // Negative when empty.
+        public byte Middle => (byte)((Min + Max) / 2);
+
+        public GrayRange Union(GrayRange other) => new(Math.Min(Min, other.Min), Math.Max(Max, other.Max));
+    }
+
+    private static GrayRange Measure(ReadOnlySpan<byte> gray)
     {
         int min = 255, max = 0;
         var i = 0;
@@ -304,7 +361,7 @@ public static class GrayRunExtractor
             max = Math.Max(max, gray[i]);
         }
 
-        return max - min < minimumContrast ? -1 : (min + max) / 2;
+        return new GrayRange((byte)min, (byte)max);
     }
 
     // Horizontal reductions: fold 64-bit halves, then shift by 32, 16 and 8 bits. Only lane 0 is
@@ -328,7 +385,7 @@ public static class GrayRunExtractor
     }
 
     // One empty black run and one white run spanning the row.
-    internal static int BlankRow(int width, Span<int> runs)
+    private static int BlankRow(int width, Span<int> runs)
     {
         runs[0] = 0;
         runs[1] = width;
@@ -336,7 +393,7 @@ public static class GrayRunExtractor
     }
 }
 
-// Scalar on purpose: RGB input only exists for in-memory images, never for the TIFF readers.
+// RGB input only exists for in-memory images, never for the TIFF readers. One luma row goes through the gray extractor.
 public static class Rgb24RunExtractor
 {
     public static int Extract(ReadOnlySpan<byte> rgb, Span<int> runs,
@@ -346,40 +403,21 @@ public static class Rgb24RunExtractor
         if (width <= 0 || runs.Length < width + 1)
             throw new ArgumentException("Row or run buffer is too small.");
 
-        int min = 255, max = 0;
-        for (var offset = 0; offset < width * 3; offset += 3)
+        var buffer = ArrayPool<byte>.Shared.Rent(width);
+        try
         {
-            var luma = Luma(rgb, offset);
-            min = Math.Min(min, luma);
-            max = Math.Max(max, luma);
+            var luma = buffer.AsSpan(0, width);
+            for (int x = 0, offset = 0; x < luma.Length; x++, offset += 3)
+                luma[x] = Luma(rgb.Slice(offset, 3));
+
+            return GrayRunExtractor.Extract(luma, runs, minimumContrast);
         }
-
-        if (max - min < minimumContrast)
-            return GrayRunExtractor.BlankRow(width, runs);
-
-        var threshold = (min + max) / 2;
-
-        var count = 1;
-        var runStart = 0;
-        runs[0] = 0;
-        var black = true;
-        for (var x = 0; x < width; x++)
+        finally
         {
-            var isBlack = Luma(rgb, x * 3) < threshold;
-            if (isBlack == black)
-                continue;
-            runs[count - 1] = x - runStart;
-            runStart = x;
-            runs[count++] = 0;
-            black = isBlack;
+            ArrayPool<byte>.Shared.Return(buffer);
         }
-
-        runs[count - 1] = width - runStart;
-        return count;
     }
 
-    private static int Luma(ReadOnlySpan<byte> rgb, int offset)
-    {
-        return (rgb[offset] * 77 + rgb[offset + 1] * 150 + rgb[offset + 2] * 29) >> 8;
-    }
+    private static byte Luma(ReadOnlySpan<byte> pixel)
+        => (byte)((pixel[0] * 77 + pixel[1] * 150 + pixel[2] * 29) >> 8);
 }

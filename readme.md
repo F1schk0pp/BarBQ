@@ -322,6 +322,7 @@ Prefer `Standard` or `FullAscii` when you know the label format. `Auto` is a heu
 - Set `MaxBarcodes` when you know how many labels a page has. The profile stops decoding as soon as it is reached, so you can take the meat off the grill early.
 - Raise `MinModuleWidth` or `MinNarrowWidth` to reject noise on scans with a known resolution, and raise `QuietZone` to reduce false positives on busy pages.
 - Lower `MinimumContrast` for faint prints. Gray 120 bars on gray 140 paper (contrast 20) are blank at the default 40 and found at 0.
+- Gray bars are read next to black areas in the same rows, such as the black edge a scanner leaves beside the sheet. Black print closer than about 128 pixels can still hide them, or cut an ITF code short: use `ExactLength` there.
 - `RowStep = 2` halves decoding work. Rare, medium or well-done: you pick the `RowStep`. On the generated page with five ITF labels it still finds all 5.
 
 ## Design

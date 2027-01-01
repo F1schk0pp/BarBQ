@@ -369,6 +369,23 @@ public class BarcodeScannerTests
                 .Select(r => r.Value)).IsEquivalentTo(["123456"]);
     }
 
+    // The threshold of the whole row is 127 here, darker than any of these bars.
+    [Test]
+    [Arguments((byte)130, 0, 10)]   // scanner background left of the sheet
+    [Arguments((byte)150, 0, 10)]
+    [Arguments((byte)150, 490, 10)] // right of it
+    [Arguments((byte)130, 400, 40)] // black print in the same rows
+    [Arguments((byte)180, 400, 40)]
+    public async Task Gray_bars_are_read_beside_black_areas(byte ink, int blackX, int blackWidth)
+    {
+        var page = new SyntheticPage(500, 120)
+            .Draw(Itf25TestEncoder.Elements("123456"), 60, 20, 60, ink)
+            .Fill(blackX, 0, blackWidth, 120);
+
+        using var stream = page.ToPng();
+        await Assert.That(new BarcodeScanner().Scan(stream, new Itf25Options()).Select(r => r.Value)).IsEquivalentTo(["123456"]);
+    }
+
     [Test]
     public async Task Default_grouping_distance_is_eight_rows()
     {
