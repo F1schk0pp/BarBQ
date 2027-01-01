@@ -137,10 +137,11 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
         var set = startSet; // 0 = A, 1 = B, 2 = C
         var shifted = false;
         var firstData = true;
+        var extended = default(ExtendedState);
 
         foreach (var symbol in data)
         {
-            if (!WriteSymbol(symbol, ref set, ref shifted, ref firstData, text, ref length))
+            if (!WriteSymbol(symbol, ref set, ref shifted, ref firstData, ref extended, text, ref length))
                 return -1;
         }
 
@@ -149,7 +150,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
     // false for a symbol that is not allowed here, or when its characters no longer fit into `text`.
     private static bool WriteSymbol(int value, ref int set, ref bool shifted, ref bool firstData,
-        scoped Span<char> text, ref int length)
+        ref ExtendedState extended, scoped Span<char> text, ref int length)
     {
         var active = shifted ? set == 0 ? 1 : 0 : set;
         shifted = false;
@@ -186,12 +187,12 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                 switch (value)
                 {
                     case <= 63:
-                        if (!TryAppend((char)(value + 32), text, ref length))
+                        if (!TryAppend((char)(value + 32 + extended.TakeOffset()), text, ref length))
                             return false;
                         break;
 
                     case <= 95:
-                        if (!TryAppend((char)(value - 64), text, ref length))
+                        if (!TryAppend((char)(value - 64 + extended.TakeOffset()), text, ref length))
                             return false;
                         break;
 
@@ -203,7 +204,7 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                             case 98: shifted = true; break; // SHIFT to B
                             case 99: set = 2; break; // Code C
                             case 100: set = 1; break; // Code B
-                            case 101: break; // FNC4
+                            case 101: extended.Fnc4(); break;
                             case 102:
                                 if (!firstData && !TryAppend('\u001D', text, ref length))
                                     return false;
@@ -223,14 +224,14 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
                 switch (value)
                 {
                     case <= 95:
-                        if (!TryAppend((char)(value + 32), text, ref length))
+                        if (!TryAppend((char)(value + 32 + extended.TakeOffset()), text, ref length))
                             return false;
                         break;
                     case 96:
                     case 97: break; // FNC3, FNC2
                     case 98: shifted = true; break; // SHIFT to A
                     case 99: set = 2; break; // Code C
-                    case 100: break; // FNC4
+                    case 100: extended.Fnc4(); break;
                     case 101: set = 0; break; // Code A
                     case 102:
                         if (!firstData && !TryAppend('\u001D', text, ref length))
@@ -246,6 +247,29 @@ public readonly struct Code128Decoder : IBarcode1DDecoder<Code128Decoder, Code12
 
         firstData = false;
         return true;
+    }
+
+    // FNC4 reaches the characters 128-255 (Latin-1). One FNC4 applies to the next character of code set A or B, two in a
+    // row switch until the next pair. While switched on, a single FNC4 exempts one character.
+    private struct ExtendedState
+    {
+        private bool _latched;
+        private bool _single;
+
+        public void Fnc4()
+        {
+            if (_single)
+                _latched = !_latched;
+
+            _single = !_single;
+        }
+
+        public int TakeOffset()
+        {
+            var offset = _latched != _single ? 128 : 0;
+            _single = false;
+            return offset;
+        }
     }
 
     private static bool TryAppend(char character, scoped Span<char> text, ref int length)

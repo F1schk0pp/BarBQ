@@ -91,6 +91,29 @@ public sealed class Code128Tests
         await Assert.That(Decode(symbols).Single().Text).IsEqualTo("0112345678901231\u001D10AB");
     }
 
+    [Test]
+    public async Task FNC4_reaches_latin1_characters()
+    {
+        // FNC4 adds 128 to the next character: 'u umlaut' is 252 = 124 + 128, and 124 has the value 92 in set B.
+        int[] single = [StartB, 'M' - 32, Fnc4B, 124 - 32, 'l' - 32];
+        int[] setA = [StartA, Fnc4A, 'D' - 32, 'E' - 32]; // 68 + 128 = 196, 'A umlaut'
+        int[] shifted = [StartA, Fnc4A, Shift, 124 - 32, 'A' - 32];
+
+        await Assert.That(Decode(single).Single().Text).IsEqualTo("M\u00FCl");
+        await Assert.That(Decode(single).Single().Validation.IsValid).IsTrue();
+        await Assert.That(Decode(setA).Single().Text).IsEqualTo("\u00C4E");
+        await Assert.That(Decode(shifted).Single().Text).IsEqualTo("\u00FCA");
+    }
+
+    [Test]
+    public async Task Double_FNC4_switches_until_the_next_pair()
+    {
+        // Two FNC4 switch on, a single one exempts one character, two switch off again.
+        int[] symbols = [StartB, Fnc4B, Fnc4B, 124 - 32, 'd' - 32, Fnc4B, 'x' - 32, 'v' - 32, Fnc4B, Fnc4B, 'y' - 32];
+
+        await Assert.That(Decode(symbols).Single().Text).IsEqualTo("\u00FC\u00E4x\u00F6y");
+    }
+
     // ---- Check character --------------------------------------------------------------------------
 
     [Test]

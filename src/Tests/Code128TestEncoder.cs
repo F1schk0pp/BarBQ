@@ -4,6 +4,7 @@ internal static class Code128TestEncoder
 {
     public const int StartA = 103, StartB = 104, StartC = 105;
     public const int Fnc1 = 102, Shift = 98, CodeC = 99, CodeB = 100, CodeA = 101;
+    public const int Fnc4A = 101, Fnc4B = 100;
 
     // Element widths for symbol values 0-105. Cross-checked against python-barcode's Code 128 charset,
     // which was written independently of BarcodeSharp.

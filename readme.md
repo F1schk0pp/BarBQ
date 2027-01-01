@@ -11,7 +11,7 @@ BarBQ is a high-performance, allocation-conscious 1D barcode reader for .NET 11.
 | Symbology | Length | Check character | Notes |
 |---|---|---|---|
 | Interleaved 2 of 5 (ITF-25 / ITF-14) | Even, 2-64 by default | MOD 10, only with `ValidateMod10()` | Optional thick-bar width limits. |
-| Code 128 | 1-80 by default | Modulo 103, always checked | Code sets A, B and C, Shift and code-set switches. A leading FNC1 is dropped (GS1-128 is not a separate type); a later FNC1 becomes `\u001D` (GS). |
+| Code 128 | 1-80 by default | Modulo 103, always checked | Code sets A, B and C, Shift and code-set switches. A leading FNC1 is dropped (GS1-128 is not a separate type); a later FNC1 becomes `\u001D` (GS). FNC4 adds 128 to the following characters, so `ü` and the rest of Latin-1 are read. |
 | Code 39 | 1-64 by default | MOD 43, only with `ValidateCheckDigit()` | `Standard`, `FullAscii` and `Auto` modes. |
 | EAN-13 | Exactly 13 | MOD 10, always checked | The first digit comes from the parity pattern of the left half. |
 | Patch codes | 1 (`1`, `2`, `3`, `4`, `6`, `T`) | None | Selectable types, quiet-zone, height and ratio filters. At most one per profile. |
