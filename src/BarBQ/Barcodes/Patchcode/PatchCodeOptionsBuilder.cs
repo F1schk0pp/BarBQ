@@ -6,6 +6,7 @@ public sealed class PatchCodeOptionsBuilder
     private float _quietZoneModules = 3f;
     private int _minimumHeight = 30;
     private float _minimumWideRatio = 1.5f;
+    private float _minimumNarrowWidth = PatchCodeOptions.DefaultMinimumNarrowWidth;
 
     public PatchCodeOptionsBuilder AcceptedTypes(PatchCodeTypes types)
     {
@@ -31,12 +32,19 @@ public sealed class PatchCodeOptionsBuilder
         return this;
     }
 
+    public PatchCodeOptionsBuilder MinNarrowWidth(float pixels)
+    {
+        _minimumNarrowWidth = pixels;
+        return this;
+    }
+
     public PatchCodeOptions Build()
     {
         return new PatchCodeOptions(
             _acceptedTypes,
             _quietZoneModules,
             _minimumHeight,
-            _minimumWideRatio);
+            _minimumWideRatio,
+            _minimumNarrowWidth);
     }
 }

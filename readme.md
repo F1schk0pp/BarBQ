@@ -273,6 +273,7 @@ All lengths count decoded characters. Quiet zones are measured in narrow element
 | `QuietZone(float)` | 3 | White space on both sides, in narrow bar widths. At least 1. |
 | `MinHeight(int)` | 30 | Rows a patch must span. |
 | `MinWideRatio(float)` | 1.5 | Smallest ratio between the narrowest wide bar and the widest narrow bar, 1.1-2.4. The mean wide:narrow ratio must also be 1.8-3.5. |
+| `MinNarrowWidth(float)` | 6 | Smallest mean width of the two narrow bars, in pixels. Keeps parts of ordinary barcodes from being read as a patch. Use 12 at 200 dpi and 18 at 300 dpi; 0 disables it. |
 
 `MaxBarcodes` is fixed at 1 for patch codes.
 

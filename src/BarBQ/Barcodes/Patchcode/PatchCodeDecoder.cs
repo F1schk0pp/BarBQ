@@ -19,7 +19,9 @@ public readonly struct PatchCodeDecoder : IBarcode1DDecoder<PatchCodeDecoder, Pa
             || options.MinimumHeight < 1
             || !float.IsFinite(options.MinimumWideRatio)
             || options.MinimumWideRatio < 1.1f
-            || options.MinimumWideRatio > 2.4f)
+            || options.MinimumWideRatio > 2.4f
+            || !float.IsFinite(options.MinimumNarrowWidth)
+            || options.MinimumNarrowWidth < 0)
             throw new ArgumentException("Invalid patch code options.");
     }
 
@@ -95,6 +97,9 @@ public readonly struct PatchCodeDecoder : IBarcode1DDecoder<PatchCodeDecoder, Pa
             return false; // Bars of one kind must look alike.
 
         var narrowMean = (a + b) * 0.5f;
+        if (narrowMean < options.MinimumNarrowWidth)
+            return false; // Too small for a patch: part of an ordinary barcode.
+
         var wideMean = (c + d) * 0.5f;
         var ratio = wideMean / narrowMean;
         if (ratio is < 1.8f or > 3.5f)

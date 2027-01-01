@@ -82,9 +82,9 @@ public sealed class FluentApiTests
     {
         var options = new PatchCodeOptionsBuilder()
             .AcceptedTypes(PatchCodeTypes.Patch2 | PatchCodeTypes.PatchT).QuietZone(5).MinHeight(50).MinWideRatio(2f)
-            .Build();
+            .MinNarrowWidth(12f).Build();
 
-        await Assert.That(options).IsEqualTo(new PatchCodeOptions(PatchCodeTypes.Patch2 | PatchCodeTypes.PatchT, 5, 50, 2f));
+        await Assert.That(options).IsEqualTo(new PatchCodeOptions(PatchCodeTypes.Patch2 | PatchCodeTypes.PatchT, 5, 50, 2f, 12f));
     }
 
     [Test]

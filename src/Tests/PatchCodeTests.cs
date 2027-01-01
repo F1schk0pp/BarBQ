@@ -84,6 +84,42 @@ public sealed class PatchCodeTests
     }
 
     [Test]
+    public async Task Parts_of_an_ordinary_barcode_are_not_a_patch()
+    {
+        // A wide space of a 3:1 label is exactly three narrow bars wide and passes as the quiet zone. Without the
+        // size check every one of these labels contains a "patch" with 4 px bars.
+        var code39 = RunLayout.Row(60, Code39TestEncoder.Elements("AKA1", 4, 12));
+        var itf = RunLayout.Row(60, Itf25TestEncoder.Elements("12345678", 4, 12));
+
+        await Assert.That(Decode(code39, new PatchCodeOptions(minimumNarrowWidth: 0))).IsNotEmpty();
+        await Assert.That(Decode(code39, new PatchCodeOptions())).IsEmpty();
+        await Assert.That(Decode(itf, new PatchCodeOptions())).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_label_above_the_patch_does_not_use_up_its_quota()
+    {
+        var page = new SyntheticPage(800, 500)
+            .Draw(Code39TestEncoder.Elements("AKA1", 4, 12), 60, 20, 100)
+            .Draw(PatchCodeTestEncoder.Elements('2', 16, 40), 100, 250, 200);
+
+        using var stream = page.ToPng();
+        var results = new BarcodeScanner().Scan(stream, new PatchCodeOptions(minimumNarrowWidth: 12));
+
+        await Assert.That(results.Values(BarcodeSymbology.PatchCode)).IsEquivalentTo(["2"]);
+    }
+
+    [Test]
+    [Arguments(10f, true)]
+    [Arguments(10.5f, false)]
+    public async Task MinimumNarrowWidth_is_inclusive(float minimum, bool found)
+    {
+        var decoded = Decode(PatchCodeTestEncoder.Row('2'), new PatchCodeOptions(minimumNarrowWidth: minimum)); // 10 px
+
+        await Assert.That(decoded.Count == 1).IsEqualTo(found);
+    }
+
+    [Test]
     public async Task MinimumHeight_suppresses_short_patches()
     {
         var page = new SyntheticPage(400, 200).Draw(PatchCodeTestEncoder.Elements('2'), 100, 50, 20);
@@ -134,6 +170,8 @@ public sealed class PatchCodeTests
         yield return () => new PatchCodeOptions(minimumHeight: 0);
         yield return () => new PatchCodeOptions(minimumWideRatio: 1.0f);
         yield return () => new PatchCodeOptions(minimumWideRatio: 2.5f);
+        yield return () => new PatchCodeOptions(minimumNarrowWidth: -1f);
+        yield return () => new PatchCodeOptions(minimumNarrowWidth: float.NaN);
     }
 
     [Test]
