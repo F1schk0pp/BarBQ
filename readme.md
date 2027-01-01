@@ -37,7 +37,7 @@ The default reader (`ImageRowReader`) looks at the first four bytes of the strea
 
 - .NET 11
 - `BitMiracle.LibTiff.NET` 2.4.660
-- `SkiaSharp` 4.157.0, plus `SkiaSharp.NativeAssets.Win32` on Windows or `SkiaSharp.NativeAssets.Linux.NoDependencies` on Linux (both already referenced by `BarBQ.csproj`)
+- `SkiaSharp` 4.159.0 with `SkiaSharp.NativeAssets.Win32` and `SkiaSharp.NativeAssets.Linux.NoDependencies` (the package brings both, whatever system it is built on)
 - Platforms: x64 and ARM64. The library is AOT-compatible and does not use `unsafe` code.
 
 ## Quick start
@@ -103,7 +103,7 @@ var config = new BarcodeReaderBuilder()
     .Build();
 ```
 
-The length ranges do not overlap, so one label cannot match both profiles. If they did overlap, the same barcode would be reported once per profile. `ProfileId` tells them apart: it is the zero-based position of the `Add...` call (`AddItf25().AddPatchCode()` gives ITF profile 0 and patch profile 1).
+The length ranges do not overlap, so each label matches only one profile. If both match, the barcode is reported once, through the profile that was added first. `ProfileId` tells them apart: it is the zero-based position of the `Add...` call (`AddItf25().AddPatchCode()` gives ITF profile 0 and patch profile 1).
 
 ### Scanner options and row readers
 
@@ -247,7 +247,7 @@ A `BarcodeScan` can be enumerated once. A second `foreach` throws `InvalidOperat
 | `Symbology` | Which barcode type matched (`Interleaved2Of5`, `Code128`, `Code39`, `Ean13`, `PatchCode`). |
 | `ProfileId` | The zero-based profile that produced the result. |
 | `Bounds` | `Rectangle(X, Y, Width, Height)` in image pixels. `X + Width` is the first column after the barcode. With `RowStep > 1` the height is accurate to `RowStep` rows. |
-| `Confidence` | Average match quality over all rows and symbols, from 0 to 1. |
+| `Confidence` | Average match quality over all rows and symbols, from 0 to 1. Each symbology measures it differently, so compare values only within one. |
 | `Validation` | The check-character outcome (see below). |
 | `RecommendedMinThickBarWidth`, `RecommendedMaxThickBarWidth` | Measured wide-bar width range, widened by 10 percent either way. Feed them into `ThickBarWidth(min, max)` on an ITF-25 profile to tighten later scans of similar images. |
 
@@ -362,7 +362,7 @@ Prefer `Standard` or `FullAscii` when you know the label format. `Auto` is a heu
 
 ## Tips
 
-- Overlapping profiles of the same symbology report the same barcode twice. Keep their length ranges or modes disjoint.
+- When several profiles match the same barcode, only the first one reports it. Add the specific profile before the general one, or keep their length ranges disjoint.
 - Use `ExactLength` whenever the format is fixed (ITF-14 is 14 digits). It rejects look-alikes early.
 - Set `MaxBarcodes` when you know how many labels a page has. The profile stops decoding as soon as it is reached, so you can take the meat off the grill early.
 - Raise `MinModuleWidth` or `MinNarrowWidth` to reject noise on scans with a known resolution, and raise `QuietZone` to reduce false positives on busy pages.
@@ -373,9 +373,9 @@ Prefer `Standard` or `FullAscii` when you know the label format. `Auto` is a heu
 ## Design
 
 - Rows are decoded from run lengths held in bounded stack storage or pooled buffers. The scan path allocates little and copies no pixel data.
-- Decoders implement a static-abstract generic interface (`IBarcode1DDecoder<TSelf, TOptions>`), so each symbology is specialised at compile time with no virtual dispatch or boxing.
+- Decoders implement a static-abstract generic interface (`IBarcode1DDecoder<TSelf, TOptions>`), so each symbology is specialised at compile time and decoded without virtual dispatch.
 - Row thresholding compares up to 64 pixels per instruction with `Vector128`, `Vector256` and `Vector512`.
-- Options are `readonly struct`s. The fluent builders exist only at setup time.
+- Options are `readonly struct`s. Each one is boxed once, when it becomes a `BarcodeOptionProfile`; a configuration that is reused does not box again. The fluent builders exist only at setup time.
 - `BarcodeResult` is a `readonly ref struct` that points at scratch memory, so streaming results need no per-barcode allocation.
 - No `unsafe` code. Skia's scanline API needs a raw address, so its single row buffer is allocated on the pinned object heap.
 
@@ -383,17 +383,17 @@ Prefer `Standard` or `FullAscii` when you know the label format. `Auto` is a heu
 
 | Folder | Contents |
 |---|---|
-| `BarBQ` | The library. |
-| `Tests` | TUnit tests: one file per symbology (`Itf25Tests`, `Code128Tests`, `Code39FullAsciiTests`, `Ean13Tests`, `PatchCodeTests`), plus `BarcodeScannerTests` and `FluentApiTests`. |
-| `Tests/TestPages.cs` | Generated test pages, encoded in memory: three pages in 12 encodings (BMP, JPG, progressive JPG, PNG and 8 TIFF compressions), and six sheets with scanner defects as G4 TIFF and JPG. The repository holds no test images. |
-| `Benchmarks` | BenchmarkDotNet runs on a generated G4 page with five ITF labels: ITF plus patch code, each alone, row decoding only, and TIFF open only (baseline). |
+| `src/BarBQ` | The library. |
+| `src/Tests` | TUnit tests: one file per symbology (`Itf25Tests`, `Code128Tests`, `Code39FullAsciiTests`, `Ean13Tests`, `PatchCodeTests`), plus `SymbologyCrossTests` (no label is read by a foreign decoder), `TiffMessageTests`, `ScannerInputTests`, `BarcodeScannerTests` and `FluentApiTests`. |
+| `src/Tests/TestPages.cs` | Generated test pages, encoded in memory: three pages in 12 encodings (BMP, JPG, progressive JPG, PNG and 8 TIFF compressions), and six sheets with scanner defects as G4 TIFF and JPG. The repository holds no test images. |
+| `src/Benchmarks` | BenchmarkDotNet runs on a generated G4 page with five ITF labels: ITF plus patch code, each alone, row decoding only, and TIFF open only (baseline). |
 
 ## Testing
 
 Tests use [TUnit](https://github.com/thomhurst/TUnit) on Microsoft.Testing.Platform. Run them with:
 
 ```
-dotnet run --project Tests -p:Platform=x64
+dotnet run --project src/Tests -p:Platform=x64
 ```
 
 The test encoders (`Itf25TestEncoder`, `Code128TestEncoder`, `Code39TestEncoder`, `Ean13TestEncoder`, `PatchCodeTestEncoder`) build bar patterns from the specifications, not from the decoder tables. `SyntheticPage` renders them into pages for full-scanner tests, and `PageEncoder` writes those in every tested format.
@@ -401,5 +401,5 @@ The test encoders (`Itf25TestEncoder`, `Code128TestEncoder`, `Code39TestEncoder`
 ## Benchmarks
 
 ```
-dotnet run -c Release --project Benchmarks -p:Platform=x64
+dotnet run -c Release --project src/Benchmarks -p:Platform=x64
 ```

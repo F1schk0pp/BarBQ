@@ -231,6 +231,15 @@ public sealed class FluentApiTests
     }
 
     [Test]
+    public async Task Overlapping_profiles_report_a_barcode_through_the_first_one()
+    {
+        var page = new SyntheticPage(700, 100).Draw(Code39TestEncoder.Elements("ABC123", 3, 8), 60, 20, 60);
+        var configuration = new BarcodeReaderBuilder().AddCode39(o => o.Standard()).AddCode39(o => o.FullAscii()).Build();
+
+        await Assert.That(configuration.Scan(page.ToPng()).Select(r => r.ProfileId)).IsEquivalentTo([0]);
+    }
+
+    [Test]
     public async Task Build_takes_a_snapshot()
     {
         var builder = new BarcodeReaderBuilder().AddPatchCode();
